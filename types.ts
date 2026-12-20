@@ -38,6 +38,7 @@ export interface ItemCategory {
   name: string;
   description?: string;
   createdAt?: string;
+  marginPercentage?: number;
 }
 
 export interface Transaction {
@@ -74,6 +75,8 @@ export interface Invoice {
   reference: string;
   salesOrder?: string;
   customer: string;
+  customerId?: string;
+  customerName?: string;
   description: string;
   currency: string;
   invoiceAmount: number;
@@ -86,6 +89,15 @@ export interface Invoice {
   billingAddress?: string;
   customTitle?: string;
   options?: DocumentOptions;
+}
+
+export type SalesInvoice = Invoice;
+
+export interface DocumentFooter {
+  id: string;
+  name: string;
+  content: string;
+  createdAt?: string;
 }
 
 export interface QuoteItem {
@@ -200,6 +212,12 @@ export interface Account {
   currency?: string;
   foreignBalance?: number;
   balanceBase?: number;
+  bankDetails?: Record<string, string>;
+  description?: string;
+  division?: string;
+  iban?: string;
+  canHavePending?: boolean;
+  creditLimit?: number;
 }
 
 export interface FinancialSummary {
@@ -221,7 +239,7 @@ export interface Customer {
   advance?: number;
   advanceBase?: number;
   accountsReceivable?: number;
-  status: 'Paid' | 'Unpaid';
+  status: 'Paid' | 'Unpaid' | 'Inactive';
   inactive?: boolean;
   withholdingTax?: number | string;
   tpin?: string;
@@ -258,6 +276,7 @@ export interface DeliveryNote {
 
 export interface Receipt {
   id: string;
+  customer?: string;
   date: string;
   reference: string;
   paidBy: string;
@@ -286,6 +305,11 @@ export interface Payment {
   currency: string;
   status: string;
   createdAt?: string;
+  customer?: string;
+  customTitle?: string;
+  paidToOptional?: string;
+  items?: QuoteItem[];
+  footers?: string;
 }
 
 export interface InventoryItem {
@@ -329,7 +353,7 @@ export interface InventoryTransfer {
   fromLocation: string;
   toLocation: string;
   description: string;
-  status: 'Draft' | 'Approved' | 'Posted' | 'Sent' | 'Received';
+  status: 'Draft' | 'Pending Approval' | 'Approved' | 'Ready to Dispatch' | 'Posted' | 'Sent' | 'Received';
   items: {
     inventoryItem: string;
     qty: number;
@@ -351,7 +375,7 @@ export interface InventoryWriteOff {
   description: string;
   amount?: number;
   timestamp?: string;
-  status: 'Draft' | 'Approved' | 'Posted';
+  status: 'Draft' | 'Pending Approval' | 'Approved' | 'Posted';
 }
 
 export interface InventoryLocation {
@@ -366,6 +390,7 @@ export interface InventoryUnitCost {
   itemId: string;
   itemName: string;
   date: string;
+  createdAt?: string;
   unitCost: number;
   marginPercent?: number;
   minSellingPrice: number;
@@ -445,7 +470,8 @@ export interface Supplier {
   debitBase?: number;
   advance?: number;
   advanceBase?: number;
-  status: 'Paid' | 'Unpaid' | 'Overdue';
+  status: 'Paid' | 'Unpaid' | 'Overdue' | 'Inactive';
+  qtyToReceive?: number;
   balance: number;
   balanceBase?: number;
   email?: string;
@@ -520,6 +546,7 @@ export interface DebitNote {
   description: string;
   currency: string;
   amount: number;
+  costOfSales?: number;
   status: string;
   timestamp?: string;
   items?: QuoteItem[];

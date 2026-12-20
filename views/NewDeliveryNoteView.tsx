@@ -95,7 +95,7 @@ const NewDeliveryNoteView = () => {
     const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
     const [footers, setFooters] = useState<FooterTemplate[]>([]);
     const [isLoading, setIsLoading] = useState(true);
-    const [items, setItems] = useState([{ id: Date.now(), item: '', description: '', qty: '0', unit: '' }]);
+    const [items, setItems] = useState<{ id: number; itemId?: string; item: string; description: string; qty: string; unit: string }[]>([{ id: Date.now(), item: '', description: '', qty: '0', unit: '' }]);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -337,7 +337,7 @@ const NewDeliveryNoteView = () => {
             const inv = inventoryItems.find(i => i.id === item.itemId);
             if (!inv) return false;
             const qty = parseFloat(item.qty) || 0;
-            const available = parseFloat(inv.qtyOnHand) || 0;
+            const available = Number(inv.qtyOnHand) || 0;
             return qty > available;
         });
     }, [items, inventoryItems]);
@@ -561,7 +561,7 @@ const NewDeliveryNoteView = () => {
                                                     </div>
                                                     {item.itemId && (() => {
                                                         const inv = inventoryItems.find(i => i.id === item.itemId);
-                                                        const available = inv ? (parseFloat(inv.qtyOnHand) || 0) : 0;
+                                                        const available = inv ? (Number(inv.qtyOnHand) || 0) : 0;
                                                         const requested = parseFloat(item.qty) || 0;
                                                         const isInsufficient = requested > available;
                                                         return (

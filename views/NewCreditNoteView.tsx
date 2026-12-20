@@ -349,6 +349,7 @@ const NewCreditNoteView = () => {
                 customerId,
                 salesInvoiceId: selectedInvoiceId || null,
                 currency,
+                exchangeRate: Number(exchangeRate) || 1,
                 description,
                 grandTotal: calculations.grandTotal,
                 balance: calculations.grandTotal, // Default balance to grandTotal

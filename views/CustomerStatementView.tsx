@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import apiService from '../services/apiService';
 import { getCompanyProfile } from '../utils/companyProfile';
-import { formatDateDMY, convertToInputDate } from '../utils/dateUtils';
+import { formatDateDMY, convertToInputDate, localDateInput } from '../utils/dateUtils';
 import { cn } from '../utils/cn';
 
 interface StatementTx {
@@ -56,6 +56,8 @@ export const CustomerStatementView: React.FC = () => {
   const company = getCompanyProfile();
 
   const [allCustomers, setAllCustomers] = useState<any[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  useEffect(() => { apiService.getBankAccounts().then(setBankAccounts).catch(console.error); }, []);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(id || '');
   const [statementData, setStatementData] = useState<StatementData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -63,8 +65,8 @@ export const CustomerStatementView: React.FC = () => {
 
   // Date filters
   const now = new Date();
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-  const todayStr = now.toISOString().split('T')[0];
+  const firstDayOfMonth = localDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+  const todayStr = localDateInput(now);
   const [fromDate, setFromDate] = useState<string>(firstDayOfMonth);
   const [toDate, setToDate] = useState<string>(todayStr);
 
@@ -131,15 +133,15 @@ export const CustomerStatementView: React.FC = () => {
   const handleQuickPeriod = (preset: 'thisMonth' | 'lastMonth' | 'thisYear' | 'all') => {
     const today = new Date();
     let f = '';
-    let t = today.toISOString().split('T')[0];
+    let t = localDateInput(today);
 
     if (preset === 'thisMonth') {
-      f = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), today.getMonth(), 1));
     } else if (preset === 'lastMonth') {
-      f = new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString().split('T')[0];
-      t = new Date(today.getFullYear(), today.getMonth(), 0).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+      t = localDateInput(new Date(today.getFullYear(), today.getMonth(), 0));
     } else if (preset === 'thisYear') {
-      f = new Date(today.getFullYear(), 0, 1).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), 0, 1));
     } else if (preset === 'all') {
       f = '2020-01-01';
     }
@@ -179,7 +181,7 @@ export const CustomerStatementView: React.FC = () => {
           <span className="text-slate-600">Statement of Account</span>
         </div>
         <div className="text-xs text-gray-500 font-medium normal-case">
-          Plot 5254 Mukwa Road, Lusaka • TPIN: 1001849201
+          {company.address} • TPIN: {company.tpin}
         </div>
       </div>
 
@@ -534,11 +536,12 @@ export const CustomerStatementView: React.FC = () => {
                 </h4>
                 <div className="space-y-1 bg-slate-50 p-3 rounded border border-gray-200">
                   <p><span className="font-semibold text-slate-700">Beneficiary:</span> {company.name}</p>
-                  <p><span className="font-semibold text-slate-700">Bank:</span> Stanbic Bank Zambia</p>
-                  <p><span className="font-semibold text-slate-700">Account No (ZMW):</span> 9130001234567</p>
-                  <p><span className="font-semibold text-slate-700">Account No (USD):</span> 9130007654321</p>
-                  <p><span className="font-semibold text-slate-700">Branch:</span> Lusaka Industrial Branch</p>
-                  <p><span className="font-semibold text-slate-700">Swift Code:</span> SBICZMLX</p>
+                  {bankAccounts.filter(a => !a.inactive && (a.currency || 'ZMW') === statementData?.currency && a.bankDetails?.accountNumber).map(a => <div key={a.id} className="space-y-1 py-2">
+                    <p><span className="font-semibold text-slate-700">Bank:</span> {a.bankDetails.bankName || a.name}</p>
+                    <p><span className="font-semibold text-slate-700">Account ({a.currency}):</span> {a.bankDetails.accountNumber}</p>
+                    {a.bankDetails.branch && <p>Branch: {a.bankDetails.branch}</p>}
+                    {a.bankDetails.swift && <p>SWIFT: {a.bankDetails.swift}</p>}
+                  </div>)}
                   <p className="text-[11px] text-gray-500 pt-1 italic">
                     * Please quote your Customer Code [{party?.code || party?.name}] on all payment transfers.
                   </p>
@@ -551,7 +554,7 @@ export const CustomerStatementView: React.FC = () => {
                 </p>
                 <div className="border-t border-gray-300 pt-2 inline-block ml-auto w-48 text-center">
                   <p className="font-bold text-xs text-slate-800">Authorized Signature</p>
-                  <p className="text-[10px] text-gray-400 uppercase tracking-widest mt-0.5">Mahant Investments Ltd</p>
+                  <p className="text-[10px] text-gray-400 uppercase tracking-widest mt-0.5">{company.name}</p>
                 </div>
               </div>
             </div>

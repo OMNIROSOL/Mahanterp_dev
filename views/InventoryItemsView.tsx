@@ -68,7 +68,11 @@ const InventoryItemsView = () => {
     { id: 'itemName', label: 'Item Name', visible: true },
     { id: 'description', label: 'Description', visible: true },
     { id: 'unitName', label: 'Unit', visible: true },
+    { id: 'qtyOwned', label: 'Qty Owned', visible: true },
     { id: 'qtyOnHand', label: 'Qty on Hand', visible: true },
+    { id: 'qtyToReceive', label: 'Qty to Receive', visible: true },
+    { id: 'qtyToDeliver', label: 'Qty to Deliver', visible: true },
+    { id: 'qtyOnOrder', label: 'Qty on Order', visible: true },
     { id: 'avgCost', label: 'Avg Cost', visible: true },
     { id: 'totalValue', label: 'Total Value', visible: true },
     { id: 'reorderLevel', label: 'Reorder Level', visible: true },
@@ -77,7 +81,11 @@ const InventoryItemsView = () => {
 
   const [columns, setColumns] = useState(() => {
     const saved = localStorage.getItem('inventory_item_column_settings');
-    return saved ? JSON.parse(saved) : defaultColumns;
+    if (!saved) return defaultColumns;
+    try {
+      const previous = JSON.parse(saved);
+      return [...previous, ...defaultColumns.filter(c => !previous.some((p: any) => p.id === c.id))];
+    } catch { return defaultColumns; }
   });
 
   const toggleColumnVisibility = (id: string) => {
@@ -105,7 +113,7 @@ const InventoryItemsView = () => {
       result.sort((a: any, b: any) => {
         let aVal = a[sortConfig.key!] ?? '';
         let bVal = b[sortConfig.key!] ?? '';
-        if (['qtyOnHand', 'avgCost', 'totalValue', 'reorderLevel'].includes(sortConfig.key as string)) {
+        if (['qtyOwned', 'qtyToReceive', 'qtyToDeliver', 'qtyOnOrder', 'qtyOnHand', 'avgCost', 'totalValue', 'reorderLevel'].includes(sortConfig.key as string)) {
           aVal = Number(aVal) || 0;
           bVal = Number(bVal) || 0;
         } else {

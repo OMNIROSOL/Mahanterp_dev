@@ -70,6 +70,7 @@ const NewBankAccountView = () => {
     const [name, setName] = useState('');
     const [code, setCode] = useState('');
     const [currency, setCurrency] = useState('ZMW');
+    const [bankDetails, setBankDetails] = useState<Record<string, string>>({});
     const [division, setDivision] = useState('');
     const [hasIBAN, setHasIBAN] = useState(false);
     const [ibanValue, setIbanValue] = useState('');
@@ -85,6 +86,7 @@ const NewBankAccountView = () => {
             isPaymentAccount: true,
             division,
             currency,
+            bankDetails,
             iban: hasIBAN ? ibanValue : undefined,
             canHavePending,
             creditLimit: hasCreditLimit ? parseFloat(creditLimitValue) : undefined
@@ -165,6 +167,10 @@ const NewBankAccountView = () => {
                             </SelectField>
                         </div>
                     </section>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {Object.entries({ bankName: 'Bank name', accountNumber: 'Account number', branch: 'Branch', swift: 'SWIFT code', beneficiary: 'Beneficiary' }).map(([key, label]) => <label className="block text-sm" key={key}>{label}<input className="block w-full border rounded px-3 py-2 mt-1" value={bankDetails[key] || ''} onChange={e => setBankDetails(prev => ({ ...prev, [key]: e.target.value }))} /></label>)}
+                    </div>
 
                     {/* Features & Limits Section */}
                     <section className="space-y-8 pt-8 border-t border-slate-50">

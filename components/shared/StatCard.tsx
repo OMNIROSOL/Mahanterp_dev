@@ -27,7 +27,7 @@ const StatCard: React.FC<StatCardProps> = ({
   };
 
   return (
-    <Card variant="default" className="p-6">
+    <Card className="p-6">
       <div className="flex justify-between items-start mb-4">
         <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${colorMap[color]}`}>
           <i className={`fas ${icon} text-lg`}></i>
@@ -35,7 +35,6 @@ const StatCard: React.FC<StatCardProps> = ({
         {trend && (
           <Badge
             variant={trend.direction === 'up' ? 'success' : 'danger'}
-            size="sm"
           >
             <i className={`fas fa-arrow-${trend.direction === 'up' ? 'up' : 'down'} mr-1`}></i>
             {Math.abs(trend.value)}%

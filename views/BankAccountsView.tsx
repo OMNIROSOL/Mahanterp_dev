@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import DataTable from '../components/shared/DataTable';
 import Button from '../components/shared/Button';
 import Badge from '../components/shared/Badge';
@@ -288,7 +288,7 @@ const BankAccountsView = () => {
             id: 'cleared_balance',
             header: <div className="flex items-center justify-end cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => handleSort('cleared_balance')}>Cleared Balance <SortIcon column="cleared_balance" /></div>,
             className: 'text-right',
-            accessor: (a: any) => <BankBalanceCell account={a} />
+            accessor: (a: any) => <Link to={`/account/view/${a.id}`} aria-label={`View ${a.name} ledger`}><BankBalanceCell account={a} /></Link>
         },
         {
             id: 'pending_deposits',
@@ -306,7 +306,7 @@ const BankAccountsView = () => {
             id: 'actual_balance',
             header: <div className="flex items-center justify-end cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => handleSort('actual_balance')}>Actual Balance <SortIcon column="actual_balance" /></div>,
             className: 'text-right',
-            accessor: (a: any) => <BankBalanceCell account={a} />
+            accessor: (a: any) => <Link to={`/account/view/${a.id}`} aria-label={`View ${a.name} ledger`}><BankBalanceCell account={a} /></Link>
         },
         {
             id: 'available_credit',

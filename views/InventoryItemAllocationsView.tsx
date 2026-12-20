@@ -164,7 +164,7 @@ const InventoryItemAllocationsView = () => {
                       {alloc.customerName}
                     </td>
                     <td className="p-4 text-sm text-slate-500 font-medium">
-                      {new Date(alloc.date).toLocaleDateString()}
+                      {new Date(alloc.date).toLocaleDateString('en-GB').replace(/\//g, '.')}
                     </td>
                     <td className="p-4 text-right">
                       <span className="text-sm font-black text-slate-900">

@@ -25,5 +25,6 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": ["*.tsx", "types.ts", "vite.config.ts", "components/**/*.tsx", "hooks/**/*.ts", "services/**/*.ts", "store/**/*.ts", "utils/**/*.ts", "views/**/*.tsx"]
 }

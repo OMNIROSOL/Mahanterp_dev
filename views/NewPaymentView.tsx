@@ -1,3 +1,4 @@
+import { formatDateDMY } from '../utils/dateUtils';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
 import apiService from '../services/apiService';
@@ -85,7 +86,7 @@ const invoiceTotal = (inv: any) => Number(inv.grandTotal ?? inv.invoiceAmount ??
 const isBankLikeAccount = (a: Account) =>
     !!a.isPaymentAccount || /(bank|airtel|cash|wallet|mtn|zamtel)/i.test(a.name || '');
 
-const ledgerAccounts = (accounts: Account[]) => accounts.filter((a) => !isBankLikeAccount(a));
+const ledgerAccounts = (accounts: Account[]) => accounts.filter((a) => !(a as any).inactive);
 
 const apAccountName = (accounts: Account[]) => {
     const pool = ledgerAccounts(accounts);
@@ -277,7 +278,7 @@ const NewPaymentView = () => {
                     const nextRef = await apiService.getNextReference('payment');
                     setReference(nextRef);
                     if (banks[0]?.name) setPaidFromAccount(banks[0].name);
-                    setItems([{
+                    if (new URLSearchParams(location.search).get('payslip') !== '1') setItems([{
                         id: Date.now(),
                         role: 'settlement',
                         item: '',
@@ -998,8 +999,8 @@ const NewPaymentView = () => {
                                                 return (
                                                     <tr key={inv.id} className={cn("border-t border-slate-50", paid && "opacity-50")}>
                                                         <td className="px-4 py-3 text-[13px] font-bold text-slate-800">{inv.reference}</td>
-                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.issueDate ? new Date(inv.issueDate).toLocaleDateString() : ''}</td>
-                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : '—'}</td>
+                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.issueDate ? formatDateDMY(inv.issueDate) : ''}</td>
+                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.dueDate ? formatDateDMY(inv.dueDate) : '—'}</td>
                                                         <td className="px-4 py-3 text-[12px] font-semibold text-slate-600">{inv.status || '—'}</td>
                                                         <td className="px-4 py-3 text-[13px] text-right tabular-nums">{formatMoney(invoiceTotal(inv))}</td>
                                                         <td className="px-4 py-3 text-[13px] font-bold text-right tabular-nums">{formatMoney(due)}</td>

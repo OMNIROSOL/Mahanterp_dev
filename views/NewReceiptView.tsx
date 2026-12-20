@@ -1,3 +1,4 @@
+import { formatDateDMY } from '../utils/dateUtils';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
 import apiService from '../services/apiService';
@@ -337,10 +338,6 @@ const NewReceiptView = () => {
                         const apply = Math.min(due, parseFloat(presetAmount) || due);
                         map[match.id] = apply.toFixed(2);
                     }
-                } else if (!presetAmount) {
-                    outstanding.forEach((inv: any) => {
-                        map[inv.id] = invoiceDue(inv).toFixed(2);
-                    });
                 }
                 setAllocations(map);
                 syncLineFromAllocations(map, outstanding, arAccountName(accounts), paidByOptional);
@@ -919,8 +916,8 @@ const NewReceiptView = () => {
                                                 return (
                                                     <tr key={inv.id} className={cn("border-t border-slate-50", paid && "opacity-50")}>
                                                         <td className="px-4 py-3 text-[13px] font-bold text-slate-800">{inv.reference}</td>
-                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.issueDate ? new Date(inv.issueDate).toLocaleDateString() : ''}</td>
-                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : '—'}</td>
+                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.issueDate ? formatDateDMY(inv.issueDate) : ''}</td>
+                                                        <td className="px-4 py-3 text-[13px] text-slate-500">{inv.dueDate ? formatDateDMY(inv.dueDate) : '—'}</td>
                                                         <td className="px-4 py-3 text-[12px] font-semibold text-slate-600">{inv.status || '—'}</td>
                                                         <td className="px-4 py-3 text-[13px] text-right tabular-nums">{formatMoney(invoiceTotal(inv))}</td>
                                                         <td className="px-4 py-3 text-[13px] font-bold text-right tabular-nums">{formatMoney(due)}</td>

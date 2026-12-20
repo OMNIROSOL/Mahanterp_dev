@@ -67,7 +67,7 @@ const InventoryWriteOffsView = () => {
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
       await apiService.updateInventoryWriteOffStatus(id, newStatus);
-      setWriteOffs(prev => prev.map(wo => wo.id === id ? { ...wo, status: newStatus } : wo));
+      setWriteOffs(prev => prev.map(wo => wo.id === id ? { ...wo, status: newStatus as InventoryWriteOff['status'] } : wo));
     } catch (err) {
       console.error('Failed to update status:', err);
       alert('Failed to update inventory write-off status');

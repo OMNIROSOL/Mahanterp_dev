@@ -149,7 +149,7 @@ const DivisionsView = () => {
                     <span className="text-sm text-slate-500 font-medium">{div.description || '-'}</span>
                   </td>
                   <td className="px-6 py-4 text-xs text-slate-400 font-medium">
-                    {div.createdAt ? new Date(div.createdAt).toLocaleDateString() : '-'}
+                    {div.createdAt ? new Date(div.createdAt).toLocaleDateString('en-GB').replace(/\//g, '.') : '-'}
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">

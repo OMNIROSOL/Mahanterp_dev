@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, AlertCircle, FileText, Package } from 'lucide-react';
 import apiService from '../services/apiService';
+import { formatDateDMY } from '../utils/dateUtils';
 
 const InventoryItemLedgerView = () => {
   const navigate = useNavigate();
@@ -47,11 +48,13 @@ const InventoryItemLedgerView = () => {
     );
   }
 
-  let runningBalance = 0;
+  let ownedBalance = Number(item.qtyOwned || 0) - transactions.filter(t => t.dimension !== 'physical').reduce((sum, t) => sum + Number(t.qtyChange), 0);
+  let physicalBalance = Number(item.qtyOnHand || 0) - transactions.filter(t => t.dimension !== 'owned').reduce((sum, t) => sum + Number(t.qtyChange), 0);
   const reversed = [...transactions].reverse();
   const withBalance = reversed.map(t => {
-    runningBalance += Number(t.qtyChange);
-    return { ...t, balance: runningBalance };
+    if (t.dimension !== 'physical') ownedBalance += Number(t.qtyChange);
+    if (t.dimension !== 'owned') physicalBalance += Number(t.qtyChange);
+    return { ...t, ownedBalance, physicalBalance };
   });
   const displayTransactions = withBalance.reverse();
 
@@ -85,13 +88,14 @@ const InventoryItemLedgerView = () => {
                 <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Reference</th>
                 <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Location</th>
                 <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Qty Change</th>
-                <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Balance</th>
+                <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Qty Owned</th>
+                <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Qty on Hand</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {displayTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-400 font-bold">
+                  <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
                     No transactions found for this item.
                   </td>
                 </tr>
@@ -100,7 +104,7 @@ const InventoryItemLedgerView = () => {
                   <tr key={index} className="hover:bg-slate-50/50 transition-colors">
                     <td className="p-4">
                       <div className="font-bold text-sm text-slate-900">
-                        {new Date(t.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        {formatDateDMY(t.createdAt)}
                       </div>
                       <div className="text-xs font-bold text-slate-400">
                         {new Date(t.createdAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })}
@@ -118,7 +122,7 @@ const InventoryItemLedgerView = () => {
                     <td className="p-4">
                       <div className="flex items-center gap-2">
                         <Package size={14} className="text-slate-400" />
-                        <span className="text-sm font-bold text-slate-700">{t.location?.name || 'Unknown'}</span>
+                        <span className="text-sm font-bold text-slate-700">{t.dimension === 'owned' ? 'Ownership' : t.location?.name || 'Unknown'}</span>
                       </div>
                     </td>
                     <td className="p-4 text-right">
@@ -128,9 +132,10 @@ const InventoryItemLedgerView = () => {
                     </td>
                     <td className="p-4 text-right">
                       <span className="text-sm font-black text-slate-900">
-                        {t.balance}
+                        {t.ownedBalance}
                       </span>
                     </td>
+                    <td className="p-4 text-right font-bold">{t.physicalBalance}</td>
                   </tr>
                 ))
               )}

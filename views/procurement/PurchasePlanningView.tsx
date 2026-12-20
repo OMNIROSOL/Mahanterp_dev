@@ -249,7 +249,7 @@ const PurchasePlanningView = () => {
     const d = new Date();
     d.setMonth(d.getMonth() + projectionMonths);
     const planningMonthStr = d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-    const orderDateStr = new Date().toLocaleDateString('en-GB');
+    const orderDateStr = new Date().toLocaleDateString('en-GB').replace(/\//g, '.');
     const supplierNameStr = filterSupplier === 'All' ? 'All Suppliers' : suppliers.find((s: any) => s.id === filterSupplier)?.name || 'Unknown Supplier';
 
     setExporting(true);
@@ -279,7 +279,7 @@ const PurchasePlanningView = () => {
     const d = new Date();
     d.setMonth(d.getMonth() + projectionMonths);
     const planningMonthStr = d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-    const orderDateStr = new Date().toLocaleDateString('en-GB');
+    const orderDateStr = new Date().toLocaleDateString('en-GB').replace(/\//g, '.');
     const supplierNameStr = filterSupplier === 'All' ? 'All Suppliers' : suppliers.find((s: any) => s.id === filterSupplier)?.name || 'Unknown Supplier';
 
     const topHeaders: any[] = [
@@ -734,7 +734,7 @@ const PurchasePlanningView = () => {
                   <tr key={plan.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-6 py-4 text-xs font-black text-slate-800">{plan.reference}</td>
                     <td className="px-6 py-4 text-xs font-bold text-slate-500">
-                      {plan.createdAt ? new Date(plan.createdAt).toLocaleDateString() : '-'}
+                      {plan.createdAt ? new Date(plan.createdAt).toLocaleDateString('en-GB').replace(/\//g, '.') : '-'}
                     </td>
                     <td className="px-6 py-4 text-xs font-bold text-slate-500">{plan.createdBy || 'System'}</td>
                     <td className="px-6 py-4">
@@ -951,7 +951,7 @@ const PurchasePlanningView = () => {
                     {priceHistory.map((hist: any, idx: number) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className="px-4 py-3 text-xs font-bold text-slate-700">
-                          {new Date(hist.purchaseDate).toLocaleDateString()}
+                          {new Date(hist.purchaseDate).toLocaleDateString('en-GB').replace(/\//g, '.')}
                         </td>
                         <td className="px-4 py-3 text-xs font-bold text-slate-700">
                           {hist.supplier?.name || 'Unknown'}

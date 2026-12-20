@@ -74,7 +74,7 @@ const InventoryTransfersView = () => {
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
       await apiService.updateInventoryTransferStatus(id, newStatus);
-      setTransfers(prev => prev.map(tr => tr.id === id ? { ...tr, status: newStatus } : tr));
+      setTransfers(prev => prev.map(tr => tr.id === id ? { ...tr, status: newStatus as InventoryTransfer['status'] } : tr));
     } catch (err) {
       console.error('Failed to update status:', err);
       alert('Failed to update inventory transfer status');

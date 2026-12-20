@@ -138,30 +138,7 @@ const SuppliersView = () => {
 
     const enrichedSuppliers = useMemo(() => {
         return suppliers.map(supplier => {
-            const supplierPOs = purchaseOrders.filter(po => 
-                (po.supplierId === supplier.id || po.supplier?.name === supplier.name) && 
-                po.status !== 'Closed' && po.status !== 'Rejected'
-            );
-            
-            const supplierGRNs = goodsReceivedNotes.filter(grn => 
-                grn.supplierId === supplier.id || grn.supplier === supplier.name
-            );
-
-            let qtyOrdered = 0;
-            supplierPOs.forEach(po => {
-                po.items?.forEach((it: any) => {
-                    qtyOrdered += Number(it.qty || 0);
-                });
-            });
-
-            let qtyReceived = 0;
-            supplierGRNs.forEach(grn => {
-                grn.items?.forEach((it: any) => {
-                    qtyReceived += Number(it.qty || 0);
-                });
-            });
-
-            const qtyToReceive = Math.max(0, qtyOrdered - qtyReceived);
+            const qtyToReceive = Number(supplier.qtyToReceive || 0);
 
             return {
                 ...supplier,

@@ -343,7 +343,7 @@ const SupplierLeadTimeMasterView = () => {
                 <div className="flex flex-col">
                   <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">Projected Delivery ETA</span>
                   <span className="text-lg font-black text-slate-200">
-                    {new Date(Date.now() + totalLeadTimeDays * 86400000).toLocaleDateString('en-GB')}
+                    {new Date(Date.now() + totalLeadTimeDays * 86400000).toLocaleDateString('en-GB').replace(/\//g, '.')}
                   </span>
                 </div>
               </div>

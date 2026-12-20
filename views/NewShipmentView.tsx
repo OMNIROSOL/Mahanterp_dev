@@ -566,7 +566,7 @@ const NewShipmentView = () => {
                                         <div key={po.id} className="border border-slate-200 rounded-lg overflow-hidden">
                                             <div className="bg-slate-50 px-4 py-2 font-bold text-sm text-slate-700 flex justify-between">
                                                 <span>{po.reference}</span>
-                                                <span className="text-slate-500 font-normal">{new Date(po.orderDate || po.timestamp).toLocaleDateString()}</span>
+                                                <span className="text-slate-500 font-normal">{new Date(po.orderDate || po.timestamp).toLocaleDateString('en-GB').replace(/\//g, '.')}</span>
                                             </div>
                                             <div className="divide-y divide-slate-100">
                                                 {po.items?.map((item: any, idx: number) => (

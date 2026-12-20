@@ -197,7 +197,7 @@ const EnquiryQuotesComparisonView = () => {
                         {group.quotes.map((q: any, qIdx: number) => (
                           <tr key={qIdx} className={`border-b border-slate-50 hover:bg-slate-50/50 transition-colors ${q.isBestPrice ? 'bg-emerald-50/30' : ''}`}>
                             <td className="p-4 font-bold text-slate-700 whitespace-nowrap">{q.reference}</td>
-                            <td className="p-4 text-slate-500 text-xs whitespace-nowrap">{new Date(q.date).toLocaleDateString('en-GB')}</td>
+                            <td className="p-4 text-slate-500 text-xs whitespace-nowrap">{new Date(q.date).toLocaleDateString('en-GB').replace(/\//g, '.')}</td>
                             <td className="p-4 font-bold text-slate-900 whitespace-nowrap">{q.supplierName}</td>
                             <td className="p-4 text-right font-semibold text-slate-700 whitespace-nowrap">{q.qty}</td>
                             <td className="p-4 text-right whitespace-nowrap">

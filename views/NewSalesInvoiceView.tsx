@@ -1,3 +1,4 @@
+import DocumentCustomFields from '../components/shared/DocumentCustomFields';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useParams, Link, useLocation } from 'react-router-dom';
 import { Invoice, Division, FooterTemplate, InventoryUnitCost } from '../types';
@@ -156,7 +157,7 @@ const NewSalesInvoiceView = () => {
     const [status, setStatus] = useState('Coming due');
     const [customers, setCustomers] = useState<any[]>([]);
     const [inventoryItems, setInventoryItems] = useState<any[]>([]);
-    const [items, setItems] = useState([{ id: Date.now(), item: 'Select Item', itemId: '', description: '', account: 'Inventory sales', division: 'General', qty: '1', unitPrice: '0', discount: '', taxCode: DEFAULT_TAX_CODE }]);
+    const [items, setItems] = useState<{ id: number; item: string; itemId: string; unit?: string; description: string; account?: string; division: string; qty: string; unitPrice: string; discount: string; taxCode: string }[]>([{ id: Date.now(), item: 'Select Item', itemId: '', unit: '', description: '', account: 'Inventory sales', division: 'General', qty: '1', unitPrice: '0', discount: '', taxCode: DEFAULT_TAX_CODE }]);
     const [copyFromId, setCopyFromId] = useState<string | null>(null);
 
     const [availableDivisions, setAvailableDivisions] = useState<Division[]>([]);
@@ -316,7 +317,8 @@ const NewSalesInvoiceView = () => {
         latePaymentFees: false,
         latePaymentFeePercentage: '0',
         actsAsDeliveryNote: false,
-        inventoryLocation: 'Default Inventory Location'
+        inventoryLocation: 'Default Inventory Location',
+        deliveryDate: ''
     });
 
     // Load Data
@@ -738,6 +740,8 @@ const NewSalesInvoiceView = () => {
             </div>
 
             {/* Main Form Body */}
+            <DocumentCustomFields documentType="invoice" values={(options as any).customFields || {}} onChange={values => setOptions(prev => ({ ...prev, customFields: values }))} />
+
             <div className="bg-white rounded-[40px] shadow-2xl shadow-slate-200/50 border border-slate-100 overflow-hidden">
                 <div className="p-10 space-y-12">
                     {/* section: Basic Info */}

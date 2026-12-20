@@ -185,7 +185,7 @@ const AdminActivityLogView = () => {
                                 {logs.map((log, i) => (
                                     <tr key={log.id || i} className="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
                                         <td className="py-3 px-4 text-xs font-medium text-slate-500 whitespace-nowrap">
-                                            {new Date(log.createdAt).toLocaleDateString()} <br />
+                                            {new Date(log.createdAt).toLocaleDateString('en-GB').replace(/\//g, '.')} <br />
                                             <span className="text-slate-400">{new Date(log.createdAt).toLocaleTimeString()}</span>
                                         </td>
                                         <td className="py-3 px-4">

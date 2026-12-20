@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import apiService from '../services/apiService';
 import DocumentActionBar from '../components/shared/DocumentActionBar';
+import DocumentAttachments from '../components/shared/DocumentAttachments';
 import { formatDateDMY } from '../utils/dateUtils';
 import { Receipt as ReceiptType } from '../types';
 import {

@@ -118,7 +118,7 @@ const LinkedTransactionsView = () => {
               ) : filteredTransactions.map((t) => (
                 <tr key={t.id + t.type} className="hover:bg-slate-50/80 transition-colors group">
                   <td className="px-6 py-4 font-bold text-slate-900">
-                    {new Date(t.date).toLocaleDateString('en-GB')}
+                    {new Date(t.date).toLocaleDateString('en-GB').replace(/\//g, '.')}
                   </td>
                   <td className="px-6 py-4">
                     <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold ring-1 ring-inset ${getTypeColor(t.type)}`}>

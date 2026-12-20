@@ -100,7 +100,7 @@ const InvoiceTransactionsView = () => {
         navigator.clipboard.writeText(content).then(() => alert('Copied to clipboard!'));
     };
 
-    if (!invoice && id !== '6666') {
+    if (!invoice) {
         return (
             <div className="p-8">
                 <div className="bg-red-50 text-red-600 p-4 rounded-xl font-bold">
@@ -113,7 +113,7 @@ const InvoiceTransactionsView = () => {
         );
     }
 
-    const displayInfo = invoice || { reference: '6666', date: '20.02.2027' };
+    const displayInfo = invoice;
 
     return (
         <div className="p-0 bg-slate-50 min-h-screen print:bg-white">
@@ -159,7 +159,7 @@ const InvoiceTransactionsView = () => {
                 {/* Print Only Header */}
                 <div className="hidden print:block mb-8">
                     <h1 className="text-2xl font-bold text-slate-900 uppercase">Statement of Transactions</h1>
-                    <p className="text-slate-500 font-bold mb-4">Invoice: {displayInfo.reference} — {displayInfo.issueDate || displayInfo.date}</p>
+                    <p className="text-slate-500 font-bold mb-4">Invoice: {displayInfo.reference} — {displayInfo.issueDate}</p>
                     <div className="w-full h-1 bg-slate-900 rounded-full"></div>
                 </div>
 
@@ -168,7 +168,7 @@ const InvoiceTransactionsView = () => {
                     <div className="flex items-center bg-orange-50 border border-orange-100 rounded overflow-hidden shadow-sm">
                         <span className="px-3 py-1.5 text-[12px] font-bold text-orange-800 bg-orange-100/50">Sales Invoice</span>
                         <span className="px-4 py-1.5 text-[12px] font-bold text-slate-700 bg-white border-x border-orange-100">
-                            {displayInfo.reference} — {displayInfo.issueDate || displayInfo.date}
+                            {displayInfo.reference} — {displayInfo.issueDate}
                         </span>
                         <button
                             onClick={() => navigate('/sales-invoices')}

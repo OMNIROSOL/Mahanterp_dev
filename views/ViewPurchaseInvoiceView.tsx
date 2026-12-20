@@ -231,7 +231,7 @@ const ViewPurchaseInvoiceView = () => {
                     onClose={() => setIsEmailModalOpen(false)}
                     defaultTo={supplierEmail || ''}
                     defaultSubject={`Purchase Invoice: ${invoice.reference}`}
-                    defaultBody={`Dear ${typeof invoice.supplier === 'string' ? invoice.supplier : invoice.supplier?.name || 'Customer/Supplier' },\n\nPlease find attached our purchase invoice ${invoice.reference}.\n\nKind regards.`}
+                    defaultBody={`Dear ${invoice.supplier || 'Supplier' },\n\nPlease find attached our purchase invoice ${invoice.reference}.\n\nKind regards.`}
                     attachmentName={`${invoice.reference || 'Document'}.pdf`}
                     onSend={async (emailData) => {
                         try {

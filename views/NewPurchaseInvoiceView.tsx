@@ -1,3 +1,4 @@
+import DocumentCustomFields from '../components/shared/DocumentCustomFields';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useParams, Link, useLocation } from 'react-router-dom';
 import apiService from '../services/apiService';
@@ -190,6 +191,7 @@ const NewPurchaseInvoiceView = () => {
                         } catch (e) {
                             try {
                                 sourceDoc = await apiService.getPurchaseOrder(targetId);
+                                    setOptions(prev => ({ ...prev, purchaseOrderId: sourceDoc.id }));
                             } catch (e2) {
                                 try {
                                     sourceDoc = await apiService.getGoodsReceivedNote(targetId);
@@ -297,7 +299,7 @@ const NewPurchaseInvoiceView = () => {
                                     qty: (i.qty || i.quantity || '1').toString(),
                                     unitPrice: (i.unitPrice || i.unit_price || i.price || '0').toString(),
                                     discount: (i.discount || '').toString(),
-                                    taxCode: i.taxCode || i.tax_code || 'VAT 16%',
+                                    taxCode: i.taxCode || i.tax_code || 'No tax',
                                     division: i.division || 'General'
                                 }));
                                 console.log('[PI COPY] setItems called with:', mappedItems);
@@ -485,6 +487,8 @@ const NewPurchaseInvoiceView = () => {
                     </button>
                 </div>
             </div>
+
+            <DocumentCustomFields documentType="purchase-invoice" values={(options as any).customFields || {}} onChange={values => setOptions(prev => ({ ...prev, customFields: values }))} />
 
             <div className="bg-white rounded-[40px] shadow-2xl shadow-slate-200/50 border border-slate-100 overflow-hidden">
                 <div className="p-10 space-y-8">

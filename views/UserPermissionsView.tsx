@@ -159,7 +159,7 @@ const UserPermissionsView: React.FC = () => {
     }
   };
 
-  const getRoleBadgeColor = (role: UserRole) => {
+  const getRoleBadgeColor = (role: string) => {
     switch (role) {
       case 'Admin': return 'bg-purple-100 text-purple-700 border-purple-200';
       case 'Manager': return 'bg-blue-100 text-blue-700 border-blue-200';
@@ -168,7 +168,7 @@ const UserPermissionsView: React.FC = () => {
     }
   };
 
-  const getRoleIcon = (role: UserRole) => {
+  const getRoleIcon = (role: string) => {
     switch (role) {
       case 'Admin': return <ShieldCheck size={16} />;
       case 'Manager': return <Shield size={16} />;

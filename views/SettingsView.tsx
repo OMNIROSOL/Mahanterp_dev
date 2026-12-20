@@ -46,6 +46,7 @@ const SettingsView = () => {
   const isManager = currentUser.role === 'Manager' || isAdmin;
 
   const settingsGroups = [
+    { title: 'Document Settings', items: [{ id: 'posting', label: 'Custom Fields, Number Series and Recurring Transactions', description: 'Configure invoice fields, references and recurring drafts', icon: FileText, path: '/settings/posting', color: 'text-indigo-600', bgColor: 'bg-indigo-50' }] },
     {
       title: 'Facility Configuration',
       items: [

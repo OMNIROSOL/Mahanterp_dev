@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -42,6 +42,8 @@ interface DataTableProps<T> {
   disableInternalScroll?: boolean; // Add prop to disable internal overflow wrapper
   renderFilterRow?: () => React.ReactNode; // New prop for per-column filter row
   emptyMessage?: React.ReactNode; // New prop for custom empty message
+  emptyState?: React.ReactNode;
+  isLoading?: boolean;
 }
 
 const DataTable = <T extends { id?: string | number }>({
@@ -64,12 +66,15 @@ const DataTable = <T extends { id?: string | number }>({
   disableInternalScroll,
   renderFilterRow,
   emptyMessage,
+  emptyState,
+  isLoading = false,
 }: DataTableProps<T>) => {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
-  const totalPages = Math.ceil(data.length / itemsPerPage);
+  const totalPages = Math.max(1, Math.ceil(data.length / itemsPerPage));
+  useEffect(() => { setCurrentPage(page => Math.min(page, totalPages)); }, [totalPages]);
 
-  const paginatedData = data.slice(
+  const paginatedData = hideDefaultPagination ? data : data.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
@@ -139,7 +144,9 @@ const DataTable = <T extends { id?: string | number }>({
             {renderFilterRow && renderFilterRow()}
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {paginatedData.length > 0 ? (
+            {isLoading ? (
+              <tr><td colSpan={columns.length} className="px-8 py-20 text-center" role="status">Loading…</td></tr>
+            ) : paginatedData.length > 0 ? (
               paginatedData.map((row, rowIdx) => (
                 <tr key={row.id || rowIdx} className="bg-white hover:bg-slate-50 transition-colors duration-150">
                   {columns.map((column, colIdx) => (
@@ -156,11 +163,11 @@ const DataTable = <T extends { id?: string | number }>({
               ))
             ) : (
               <tr>
-                <td colSpan={columns.length + 1} className="px-8 py-20 text-center">
-                  <div className="flex flex-col items-center justify-center space-y-3 opacity-40">
+                <td colSpan={columns.length} className="px-8 py-20 text-center">
+                  {emptyState || <div className="flex flex-col items-center justify-center space-y-3 opacity-40">
                     <Search size={48} className="text-slate-300" />
                     <p className="text-lg font-bold text-slate-400">{emptyMessage || "No matching records found"}</p>
-                  </div>
+                  </div>}
                 </td>
               </tr>
             )}
@@ -181,7 +188,7 @@ const DataTable = <T extends { id?: string | number }>({
           <div className="px-8 py-5 border-t border-slate-100 flex items-center justify-between bg-white">
             <div className="hidden sm:block">
               <p className="text-sm text-slate-400 font-bold tracking-tight">
-                Showing <span className="text-slate-900">{(currentPage - 1) * itemsPerPage + 1}</span> to <span className="text-slate-900 font-black">{Math.min(currentPage * itemsPerPage, data.length)}</span> of <span className="text-slate-900 font-black">{data.length}</span> entries
+                Showing <span className="text-slate-900">{data.length ? (currentPage - 1) * itemsPerPage + 1 : 0}</span> to <span className="text-slate-900 font-black">{Math.min(currentPage * itemsPerPage, data.length)}</span> of <span className="text-slate-900 font-black">{data.length}</span> entries
               </p>
             </div>
 

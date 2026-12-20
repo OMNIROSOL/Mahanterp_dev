@@ -140,7 +140,7 @@ const ViewInventoryItemView = () => {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-slate-200 uppercase tracking-widest mb-1">Created At</div>
-                  <div className="text-sm font-black text-white">{new Date(item.createdAt).toLocaleDateString('en-GB')}</div>
+                  <div className="text-sm font-black text-white">{new Date(item.createdAt).toLocaleDateString('en-GB').replace(/\//g, '.')}</div>
                 </div>
               </div>
             </div>

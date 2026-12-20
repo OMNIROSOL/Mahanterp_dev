@@ -1,5 +1,9 @@
 export const LUSAKA_TIMEZONE = 'Africa/Lusaka';
 
+// Calendar input values must preserve the selected local day rather than converting midnight to UTC.
+export const localDateInput = (date: Date): string =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
 export const formatTimestamp = (dateInput: string | Date | null | undefined): string => {
     if (!dateInput) return '';
     const date = new Date(dateInput);

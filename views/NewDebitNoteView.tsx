@@ -113,7 +113,7 @@ const NewCreditNoteView = () => {
     const [currency, setCurrency] = useState('ZMW');
     const [exchangeRate, setExchangeRate] = useState('1.00');
     const [fileName, setFileName] = useState('No file chosen');
-    const [items, setItems] = useState<any[]>([{ id: Date.now(), item: 'Select Item', account: 'Inventory sales', qty: '1', unitPrice: '0', unitCost: '0', unit: '', taxCode: 'VAT 16%' }]);
+    const [items, setItems] = useState<any[]>([{ id: Date.now(), item: 'Select Item', account: 'Inventory on hand', qty: '1', unitPrice: '0', unitCost: '0', unit: '', taxCode: 'VAT 16%' }]);
     const [showOptionsArea, setShowOptionsArea] = useState(false);
 
     const [options, setOptions] = useState({
@@ -137,18 +137,21 @@ const NewCreditNoteView = () => {
     const [dbSuppliers, setDbSuppliers] = useState<any[]>([]);
     const [dbCustomers, setDbCustomers] = useState<any[]>([]);
     const [dbItems, setDbItems] = useState<any[]>([]);
+    const [purchaseInvoices, setPurchaseInvoices] = useState<any[]>([]);
 
     useEffect(() => {
         const loadData = async () => {
             try {
-                const [sups, custs, itemsData] = await Promise.all([
+                const [sups, custs, itemsData, bills] = await Promise.all([
                     apiService.getSuppliers(),
                     apiService.getCustomers(),
-                    apiService.getItems()
+                    apiService.getItems(),
+                    apiService.getPurchaseInvoices()
                 ]);
                 setDbSuppliers(sups);
                 setDbCustomers(custs);
                 setDbItems(itemsData);
+                setPurchaseInvoices(bills);
             } catch (err) {
                 console.error('Failed to load debit note master data:', err);
             }
@@ -163,7 +166,7 @@ const NewCreditNoteView = () => {
         if (id) {
             const fetchExisting = async () => {
                 try {
-                    const data = await apiService.getCreditNotes();
+                    const data = await apiService.getDebitNotes();
                     const note = data.find((n: any) => n.id === id);
                     if (note) {
                         setIssueDate(note.issueDate ? new Date(note.issueDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
@@ -178,12 +181,14 @@ const NewCreditNoteView = () => {
                         setUseManualRef(true);
                         setDescription(note.description || '');
                         setCurrency(note.currency || 'ZMW');
+                        setExchangeRate(String(note.exchangeRate || note.docOptions?.exchangeRate || 1));
+                        setSalesInvoice(note.docOptions?.purchaseInvoiceId || '');
                         if (note.items) {
                             setItems(note.items.map((i: any) => ({
                                 id: i.id || (Date.now() + Math.random()),
                                 item: i.item?.itemName || i.itemName || i.item || 'Select Item',
                                 itemId: i.itemId || i.item?.id || '',
-                                account: i.account || 'Inventory sales',
+                                account: i.account || 'Inventory on hand',
                                 qty: (i.qty || '1').toString(),
                                 unitPrice: (i.unitPrice || '0').toString(),
                                 unitCost: (i.unitCost || '0').toString(),
@@ -203,7 +208,8 @@ const NewCreditNoteView = () => {
                 try {
                     let sourceDoc: any = null;
                     try {
-                        sourceDoc = await apiService.getInvoice(sourceId);
+                        sourceDoc = await apiService.getPurchaseInvoice(sourceId);
+                        setSalesInvoice(sourceDoc.id);
                     } catch (e) {
                         try {
                             sourceDoc = await apiService.getOrder(sourceId);
@@ -232,14 +238,15 @@ const NewCreditNoteView = () => {
                             setCustomerId(sourceDoc.customerId);
                         }
                         setBillingAddress(sourceDoc.billingAddress || sourceDoc.customer?.billingAddress || '');
-                        setCurrency(sourceDoc.currency || sourceDoc.customer?.currency?.split(' - ')[0] || 'ZMW');
-                        setDescription(`Credit note for ${sourceDoc.reference}`);
+                        setCurrency(sourceDoc.currency || 'ZMW');
+                        setExchangeRate(String(sourceDoc.exchangeRate || 1));
+                        setDescription(`Debit note for ${sourceDoc.reference}`);
                         if (sourceDoc.items) {
                             setItems(sourceDoc.items.map((i: any) => ({
                                 id: Date.now() + Math.random(),
                                 item: i.item?.itemName || i.itemName || i.item || 'Select Item',
                                 itemId: i.itemId || i.item?.id || '',
-                                account: i.account || 'Inventory sales',
+                                account: i.account || 'Inventory on hand',
                                 qty: (i.qty || '1').toString(),
                                 unitPrice: (i.unitPrice || '0').toString(),
                                 unitCost: (i.unitCost || '0').toString(),
@@ -336,13 +343,16 @@ const NewCreditNoteView = () => {
                 supplierId: type === 'Supplier' ? supplierId : null,
                 customerId: type === 'Customer' ? customerId : null,
                 currency,
+                exchangeRate: Number(exchangeRate) || 1,
                 description,
                 amount: calculations.grandTotal,
-                options,
+                status: isDraft ? 'Draft' : 'Posted',
+                docOptions: { ...options, currency, exchangeRate: Number(exchangeRate) || 1, purchaseInvoiceId: salesInvoice },
                 items: items.filter(i => i.item !== 'Select Item').map(i => ({
                     itemId: i.itemId || null,
                     item: i.item,
                     description: i.description || i.item,
+                    account: i.account || 'Inventory on hand',
                     qty: i.qty,
                     unitPrice: i.unitPrice,
                     taxCode: i.taxCode,
@@ -435,9 +445,9 @@ const NewCreditNoteView = () => {
                                         />
                                     </div>
                                 </div>
-                                <SelectField label="Sales Invoice" value={salesInvoice} onChange={(e: any) => setSalesInvoice(e.target.value)} Icon={Layers}>
-                                    <option value="Automatic">Automatic Selection</option>
-                                    <option value="Manual">Manual Allocation</option>
+                                <SelectField label="Purchase Invoice" value={salesInvoice} onChange={(e: any) => setSalesInvoice(e.target.value)} Icon={Layers}>
+                                    <option value="Automatic">Select purchase invoice</option>
+                                    {purchaseInvoices.filter(inv => inv.supplierId === supplierId).map(inv => <option key={inv.id} value={inv.id}>{inv.reference} — {inv.currency} {inv.balanceDue}</option>)}
                                 </SelectField>
                             </div>
                         </div>
@@ -533,7 +543,7 @@ const NewCreditNoteView = () => {
                                     <h2 className="text-lg font-black text-slate-800 tracking-tight">Adjustment Items</h2>
                                 </div>
                                 <button
-                                    onClick={() => setItems(prev => [...prev, { id: Date.now(), item: 'Select Item', account: 'Inventory sales', qty: '1', unitPrice: '0', taxCode: 'VAT 16%' }])}
+                                    onClick={() => setItems(prev => [...prev, { id: Date.now(), item: 'Select Item', account: 'Inventory on hand', qty: '1', unitPrice: '0', taxCode: 'VAT 16%' }])}
                                     className="flex items-center space-x-2 px-6 py-2 bg-indigo-50 text-indigo-600 rounded-xl font-black text-[11px] uppercase tracking-widest hover:bg-indigo-100 transition-all"
                                 >
                                     <Plus size={14} /> <span>Add New Item</span>
@@ -588,7 +598,7 @@ const NewCreditNoteView = () => {
                                                                     onChange={(e) => setItems(prev => prev.map(i => i.id === item.id ? { ...i, account: e.target.value } : i))}
                                                                     className="w-full bg-transparent border-none p-0 text-[10px] font-bold text-slate-400 uppercase tracking-wider outline-none appearance-none cursor-pointer"
                                                                 >
-                                                                    <option value="Inventory sales">Inventory sales</option>
+                                                                    <option value="Inventory on hand">Inventory on hand</option>
                                                                     <option value="Services">Services</option>
                                                                     <option value="Returns">Returns & Allowances</option>
                                                                 </select>
@@ -862,7 +872,7 @@ const NewCreditNoteView = () => {
                                         Cancel
                                     </button>
                                     <button
-                                        onClick={handleSave}
+                                        onClick={() => handleSave(false)}
                                         className="bg-indigo-600 text-white px-10 py-4 rounded-2xl text-[12px] font-black hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-600/20 uppercase tracking-[0.2em] flex items-center gap-2"
                                     >
                                         <Save size={18} /> {id ? 'Update Debit Note' : 'Create Debit Note'}

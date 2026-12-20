@@ -274,7 +274,7 @@ const IncomingShipmentsView = () => {
                         <span className="flex items-center gap-1 truncate"><FileText size={12}/> {s.reference}</span>
                       </div>
                       <div className="text-[9px] font-bold text-slate-400 mt-1 flex items-center gap-1 mb-2">
-                        <Calendar size={10} /> {s.eta ? new Date(s.eta).toLocaleDateString('en-GB') : 'Unknown ETA'}
+                        <Calendar size={10} /> {s.eta ? new Date(s.eta).toLocaleDateString('en-GB').replace(/\//g, '.') : 'Unknown ETA'}
                       </div>
                       {s.isPO && (
                         <div className="flex justify-between w-full bg-slate-50 p-1.5 rounded-lg border border-slate-100">

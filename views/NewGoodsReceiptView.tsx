@@ -78,6 +78,7 @@ const NewGoodsReceiptView = () => {
     const [useManualRef, setUseManualRef] = useState(false);
     const [items, setItems] = useState([{ id: Date.now(), item: '', description: '', qty: '1' }]);
     const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(null);
+    const [purchaseInvoiceId, setPurchaseInvoiceId] = useState<string | null>(null);
     const [existingGrnStatus, setExistingGrnStatus] = useState<string>('');
     
     const [sourceDocItems, setSourceDocItems] = useState<any[]>([]);
@@ -150,6 +151,7 @@ const NewGoodsReceiptView = () => {
                         setDescription(grn.description || '');
                         setReference(grn.reference || '');
                         setPurchaseOrderId(grn.purchaseOrderId || null);
+                        setPurchaseInvoiceId(grn.purchaseInvoiceId || null);
                         setUseManualRef(true);
                         if (grn.items) {
                             setItems(grn.items.map((i: any) => ({
@@ -189,6 +191,7 @@ const NewGoodsReceiptView = () => {
                             } catch (e3) {
                                 try {
                                     sourceDoc = await apiService.getPurchaseInvoice(copyFromId);
+                                    setPurchaseInvoiceId(sourceDoc.id);
                                     setSourceType('invoice');
                                 } catch (e4) {
                                     sourceDoc = await apiService.getProcurementShipment(copyFromId);
@@ -315,6 +318,7 @@ const NewGoodsReceiptView = () => {
             const grnData = {
                 supplierId: selectedSupplier.id,
                 purchaseOrderId: purchaseOrderId,
+                purchaseInvoiceId,
                 reference: reference,
                 receivedDate: date,
                 description: description,

@@ -170,7 +170,7 @@ const EditSalesQuoteView = () => {
     const [dbInvoices, setDbInvoices] = useState<any[]>([]);
     const [dbQuotes, setDbQuotes] = useState<any[]>([]);
     const [availableDivisions, setAvailableDivisions] = useState<Division[]>([]);
-    const [items, setItems] = useState([{ id: Date.now(), item: 'Select Item', itemId: '', description: '', division: 'General', qty: '1', unitPrice: '0', discount: '', taxCode: DEFAULT_TAX_CODE }]);
+    const [items, setItems] = useState<{ id: number; item: string; itemId: string; unit?: string; description: string; account?: string; division: string; qty: string; unitPrice: string; discount: string; taxCode: string }[]>([{ id: Date.now(), item: 'Select Item', itemId: '', unit: '', description: '', division: 'General', qty: '1', unitPrice: '0', discount: '', taxCode: DEFAULT_TAX_CODE }]);
     const [options, setOptions] = useState({
         amountsAreTaxInclusive: getDocumentDefaults().amountsAreTaxInclusive,
         rounding: false,
@@ -747,7 +747,7 @@ const EditSalesQuoteView = () => {
                                     <NumericInputField label="Expiry Days" value={expiryDays} onChange={(e: any) => setExpiryDays(e.target.value)} Icon={Clock} />
                                     {issueDate && expiryDays && (
                                         <p className="text-[10px] font-bold text-slate-400 ml-1 text-right">
-                                            Valid until: <span className="text-indigo-500">{new Date(new Date(issueDate).getTime() + (parseInt(expiryDays) || 0) * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB')}</span>
+                                            Valid until: <span className="text-indigo-500">{new Date(new Date(issueDate).getTime() + (parseInt(expiryDays) || 0) * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB').replace(/\//g, '.')}</span>
                                         </p>
                                     )}
                                 </div>

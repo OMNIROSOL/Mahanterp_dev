@@ -36,8 +36,8 @@ const ShipmentPlannerView = () => {
         { id: 'Reference', header: 'Reference', accessor: (s: any) => <span className="font-bold text-slate-900">{s.reference}</span> },
         { id: 'Supplier', header: 'Supplier', accessor: (s: any) => s.supplier?.name || s.supplier || s.supplierId },
         { id: 'Route', header: 'Route / Corridor', accessor: (s: any) => <span className="text-xs font-semibold text-slate-600">{s.landTransportRoute || `${s.portOfArrival || 'Port'} → ${s.finalDestination || 'Lusaka'}`}</span> },
-        { id: 'ETD', header: 'ETD', accessor: (s: any) => s.etd ? new Date(s.etd).toLocaleDateString() : '—' },
-        { id: 'ETA', header: 'ETA', accessor: (s: any) => s.eta ? new Date(s.eta).toLocaleDateString() : '—' },
+        { id: 'ETD', header: 'ETD', accessor: (s: any) => s.etd ? new Date(s.etd).toLocaleDateString('en-GB').replace(/\//g, '.') : '—' },
+        { id: 'ETA', header: 'ETA', accessor: (s: any) => s.eta ? new Date(s.eta).toLocaleDateString('en-GB').replace(/\//g, '.') : '—' },
         { id: 'Tracking', header: 'Tracking / BL', accessor: (s: any) => <span className="font-mono text-xs">{s.trackingReferenceNumber || s.blNumber || '—'}</span> },
         { id: 'Vessel', header: 'Vessel', accessor: (s: any) => s.vesselName || '—' },
         { id: 'Status', header: 'Status', accessor: (s: any) => (

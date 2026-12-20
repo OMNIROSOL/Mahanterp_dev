@@ -54,6 +54,8 @@ import ViewReceiptView from './views/ViewReceiptView';
 import NewAccountView from './views/NewAccountView';
 import NewBankAccountView from './views/NewBankAccountView';
 import ViewAccountView from './views/ViewAccountView';
+import PostingReportsView from './views/PostingReportsView';
+import PostingSettingsView from './views/PostingSettingsView';
 import EditBankAccountView from './views/EditBankAccountView';
 import EditBankAccountColumnsView from './views/EditBankAccountColumnsView';
 import QtyToDeliverView from './views/QtyToDeliverView';
@@ -237,6 +239,8 @@ const App = () => {
 
           {/* Reports Routes */}
           <Route path="/reports" element={<ReportsView />} />
+          <Route path="/reports/posting/:reportId" element={<PostingReportsView />} />
+          <Route path="/settings/posting" element={<PostingSettingsView />} />
           <Route path="/reports/ops/:reportId" element={<MilReportsView />} />
           <Route path="/reports/unrealized-fx" element={<UnrealizedFxGainsView />} />
           <Route path="/reports/aged-receivables" element={<AgedReceivablesView />} />
@@ -469,6 +473,7 @@ const App = () => {
           <Route path="/debit-notes" element={<DebitNotesView />} />
           <Route path="/debit-notes/supplier/:supplierName" element={<DebitNotesView />} />
           <Route path="/debit-notes/new" element={<NewDebitNoteView />} />
+          <Route path="/debit-notes/edit/:id" element={<NewDebitNoteView />} />
           <Route path="/debit-notes/view/:id" element={<ViewDebitNoteView />} />
 
           {/* Receipts Routes */}

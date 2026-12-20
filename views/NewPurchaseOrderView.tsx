@@ -122,7 +122,8 @@ const NewPurchaseOrderView = () => {
         customTitle: false,
         customTitleValue: 'Purchase Order',
         footers: false,
-        footerValue: 'Terms & Conditions apply.'
+        footerValue: 'Terms & Conditions apply.',
+        attachments: [] as { name: string; size: number; type?: string; data?: string }[]
     });
 
     const [dbSuppliers, setDbSuppliers] = useState<any[]>([]);

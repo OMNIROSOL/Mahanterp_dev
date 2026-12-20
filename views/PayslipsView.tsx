@@ -43,7 +43,7 @@ const PayslipsView = () => {
     {
       id: 'date',
       header: 'Date',
-      accessor: (s: any) => new Date(s.date).toLocaleDateString(),
+      accessor: (s: any) => new Date(s.date).toLocaleDateString('en-GB').replace(/\//g, '.'),
     },
     {
       id: 'reference',

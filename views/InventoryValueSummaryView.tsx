@@ -19,6 +19,7 @@ interface InventoryValueRow {
   category: string;
   unit: string;
   qtyOnHand: number;
+  qtyOwned: number;
   unitCost: number;
   totalValue: number;
 }
@@ -80,7 +81,7 @@ export const InventoryValueSummaryView: React.FC = () => {
             <div>
               <h1 className="text-2xl font-black text-slate-900 tracking-tight">Inventory Value Summary</h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Valuation of stock on hand based on moving average unit costs.
+                Valuation of owned inventory based on moving average unit costs.
               </p>
             </div>
 
@@ -144,7 +145,7 @@ export const InventoryValueSummaryView: React.FC = () => {
                   <th className="py-2.5 px-3">Item Name</th>
                   <th className="py-2.5 px-3">Category</th>
                   <th className="py-2.5 px-3">Unit</th>
-                  <th className="py-2.5 px-3 text-right">Qty on Hand</th>
+                  <th className="py-2.5 px-3 text-right">Qty Owned</th>
                   <th className="py-2.5 px-3 text-right">Moving Average Cost</th>
                   <th className="py-2.5 px-3 text-right">Total Stock Value (ZMW)</th>
                 </tr>
@@ -176,7 +177,7 @@ export const InventoryValueSummaryView: React.FC = () => {
                       <td className="py-2 px-3 text-gray-600">{row.category}</td>
                       <td className="py-2 px-3 text-gray-500">{row.unit}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
-                        {Number(row.qtyOnHand).toLocaleString()}
+                        {Number(row.qtyOwned).toLocaleString()}
                       </td>
                       <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {money(row.unitCost)}

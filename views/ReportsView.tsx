@@ -21,6 +21,7 @@ import {
   Percent
 } from 'lucide-react';
 import { cn } from '../utils/cn';
+import { POSTING_REPORTS } from './PostingReportsView';
 
 interface ReportItemProps {
   title: string;
@@ -259,6 +260,10 @@ const ReportsView: React.FC = () => {
       </div>
 
       <div className="space-y-12">
+        <div className="space-y-2">
+          <h2 className="font-bold">Accounting and Stock Reports</h2>
+          {Object.entries(POSTING_REPORTS).map(([id, title]) => <ReportItem key={id} title={title} description="View, print or export transaction and balance details." icon={FileSpreadsheet} path={`/reports/posting/${id}`} color="text-indigo-600" />)}
+        </div>
         {sections.map((section, idx) => (
           <div key={idx} className="space-y-4">
             <div className="flex items-center gap-3 pb-2 border-b border-slate-50">

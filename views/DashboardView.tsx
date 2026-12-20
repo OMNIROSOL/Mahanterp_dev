@@ -271,7 +271,7 @@ const DashboardView = () => {
 
                 <div className="relative z-10">
                     <div className="text-right">
-                        <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">{currentTime.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+                        <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">{currentTime.toLocaleDateString('en-GB').replace(/\//g, '.')}</p>
                         <p className="text-slate-800 font-medium text-sm mt-1">Ready for a great day?</p>
                     </div>
                     {renderRoleSwitcher()}

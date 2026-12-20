@@ -165,19 +165,7 @@ const CustomersView = () => {
 
     const enrichedCustomers = useMemo(() => {
         return customers.map(customer => {
-            // Calculate Qty to Deliver: sum of quantities in pending delivery notes
-            const customerDNs = deliveryNotes.filter(dn => {
-                const dnCustId = dn.customerId || dn.customer?.id;
-                const dnCustName = dn.customerName || (typeof dn.customer === 'string' ? dn.customer : dn.customer?.name);
-                return (dnCustId === customer.id || dnCustName === customer.name) && 
-                       (dn.status || 'Pending') !== 'Delivered';
-            });
-            let qtyToDeliver = 0;
-            customerDNs.forEach(dn => {
-                dn.items?.forEach((it: any) => {
-                    qtyToDeliver += Number(it.qty || 0);
-                });
-            });
+            const qtyToDeliver = Number(customer.qtyToDeliver || 0);
 
             // Calculate Uninvoiced: sum of amounts from orders that aren't fully invoiced or rejected
             const customerOrders = orders.filter(o => {

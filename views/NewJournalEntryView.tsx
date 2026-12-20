@@ -8,6 +8,8 @@ import { BASE_CURRENCY, currencyCode } from '../utils/currency';
 interface LineItem {
     id: string | number;
     accountId: string;
+    customerId?: string;
+    supplierId?: string;
     description: string;
     debit: string;
     credit: string;
@@ -21,6 +23,14 @@ const NewJournalEntryView = () => {
     const isEdit = Boolean(id);
 
     const [accounts, setAccounts] = useState<any[]>([]);
+    const [customers, setCustomers] = useState<any[]>([]);
+    const [suppliers, setSuppliers] = useState<any[]>([]);
+    const controlType = (id: string) => {
+        const account = accounts.find(a => a.id === id);
+        if (/accounts? receivable|trade receivable/i.test(account?.name || '') || ['AR', '1100'].includes(account?.code)) return 'customer';
+        if (/accounts? payable|trade payable/i.test(account?.name || '') || ['AP', '2100'].includes(account?.code)) return 'supplier';
+        return '';
+    };
     const [isLoading, setIsLoading] = useState(false);
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
     const [reference, setReference] = useState('');
@@ -39,7 +49,9 @@ const NewJournalEntryView = () => {
 
     const loadData = async () => {
         try {
-            const accs = await apiService.getAccounts();
+            const [accs, customerList, supplierList] = await Promise.all([apiService.getAccounts(), apiService.getCustomers(), apiService.getSuppliers()]);
+            setCustomers(customerList);
+            setSuppliers(supplierList);
             const activeAccs = accs.filter((a: any) => !a.inactive);
             setAccounts(activeAccs.length ? activeAccs : accs);
 
@@ -54,6 +66,8 @@ const NewJournalEntryView = () => {
                         setLines(entry.lines.map((l: any) => ({
                             id: l.id || Math.random(),
                             accountId: l.accountId || '',
+                            customerId: l.customerId || '',
+                            supplierId: l.supplierId || '',
                             description: l.description || '',
                             debit: l.foreignDebit ? String(l.foreignDebit) : (l.debit ? String(l.debit) : ''),
                             credit: l.foreignCredit ? String(l.foreignCredit) : (l.credit ? String(l.credit) : ''),
@@ -155,6 +169,8 @@ const NewJournalEntryView = () => {
                 exchangeRate: 1,
                 lines: validLines.map(l => ({
                     accountId: l.accountId,
+                    customerId: controlType(l.accountId) === 'customer' ? l.customerId : null,
+                    supplierId: controlType(l.accountId) === 'supplier' ? l.supplierId : null,
                     description: l.description,
                     debit: parseFloat(l.debit) || 0,
                     credit: parseFloat(l.credit) || 0,
@@ -301,7 +317,7 @@ const NewJournalEntryView = () => {
                                                     <select
                                                         required
                                                         value={line.accountId}
-                                                        onChange={e => updateLine(idx, { accountId: e.target.value })}
+                                                        onChange={e => updateLine(idx, { accountId: e.target.value, customerId: '', supplierId: '' })}
                                                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[12px] font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
                                                     >
                                                         <option value="">Select account...</option>
@@ -311,6 +327,14 @@ const NewJournalEntryView = () => {
                                                             </option>
                                                         ))}
                                                     </select>
+                                                    {controlType(line.accountId) && <select required aria-label={controlType(line.accountId) === 'customer' ? 'Customer' : 'Supplier'} className="mt-2 w-full border rounded p-2" value={line.customerId || line.supplierId || ''} onChange={e => {
+                                                        const isCustomer = controlType(line.accountId) === 'customer';
+                                                        const party = (isCustomer ? customers : suppliers).find(p => p.id === e.target.value);
+                                                        updateLine(idx, { customerId: isCustomer ? e.target.value : '', supplierId: isCustomer ? '' : e.target.value, currency: currencyCode(party?.currency) });
+                                                    }}>
+                                                        <option value="">Select {controlType(line.accountId)}…</option>
+                                                        {(controlType(line.accountId) === 'customer' ? customers : suppliers).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                                    </select>}
                                                 </td>
                                                 <td className="px-4 py-3">
                                                     <input

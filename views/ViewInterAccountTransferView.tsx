@@ -75,7 +75,7 @@ const ViewInterAccountTransferView = () => {
                                 <ArrowRightLeft size={32} strokeWidth={2.5} />
                             </div>
                             <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Date</p>
-                            <p className="text-sm font-bold text-slate-800">{new Date(transfer.date).toLocaleDateString()}</p>
+                            <p className="text-sm font-bold text-slate-800">{new Date(transfer.date).toLocaleDateString('en-GB').replace(/\//g, '.')}</p>
                         </div>
                     </div>
 

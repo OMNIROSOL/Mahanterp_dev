@@ -50,7 +50,7 @@ const ViewPurchaseQuoteView = () => {
                     apiService.getTaxCodes().catch(() => []),
                     apiService.getItems().catch(() => [])
                 ]);
-                setQuote(pq);
+                setQuote({ ...pq, supplier: typeof pq.supplier === 'object' ? pq.supplier?.name || '' : pq.supplier || '' });
                 setAllQuotes(pqs);
                 setAllSuppliers(supps);
                 setTaxCodes(codes);
@@ -70,7 +70,7 @@ const ViewPurchaseQuoteView = () => {
 
     const supplierData = useMemo(() => {
         if (!quote) return null;
-        const supplierName = typeof quote.supplier === 'object' ? quote.supplier?.name : quote.supplier;
+        const supplierName = quote.supplier;
         return allSuppliers.find(s => s.name === supplierName);
     }, [quote, allSuppliers]);
 
@@ -340,7 +340,7 @@ const ViewPurchaseQuoteView = () => {
                     onClose={() => setIsEmailModalOpen(false)}
                     defaultTo={supplierEmail || ''}
                     defaultSubject={`Purchase Enquiry: ${quote.reference}`}
-                    defaultBody={`Dear ${typeof quote.supplier === 'string' ? quote.supplier : quote.supplier?.name || 'Customer/Supplier' },\n\nPlease find attached our purchase enquiry ${quote.reference}.\n\nKind regards.`}
+                    defaultBody={`Dear ${quote.supplier || 'Supplier' },\n\nPlease find attached our purchase enquiry ${quote.reference}.\n\nKind regards.`}
                     attachmentName={`${quote.reference || 'Document'}.pdf`}
                     onSend={async (emailData) => {
                         try {
@@ -482,7 +482,7 @@ const ViewPurchaseQuoteView = () => {
                                 <div>
                                     <h3 className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-4 border-b border-gray-50 pb-2">Vendor / Supplier</h3>
                                     <p className="text-sm font-bold text-slate-900 uppercase tracking-tight mb-2">
-                                        {typeof quote.supplier === 'object' ? quote.supplier?.name : quote.supplier || '-'}
+                                        {quote.supplier || '-'}
                                     </p>
                                     <div className="text-gray-500 space-y-1">
                                         <p className="whitespace-pre-wrap">

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import apiService from '../services/apiService';
 import { getCompanyProfile } from '../utils/companyProfile';
-import { formatDateDMY, convertToInputDate } from '../utils/dateUtils';
+import { formatDateDMY, convertToInputDate, localDateInput } from '../utils/dateUtils';
 import { cn } from '../utils/cn';
 
 interface StatementTx {
@@ -63,8 +63,8 @@ export const SupplierStatementView: React.FC = () => {
 
   // Date filters
   const now = new Date();
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-  const todayStr = now.toISOString().split('T')[0];
+  const firstDayOfMonth = localDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+  const todayStr = localDateInput(now);
   const [fromDate, setFromDate] = useState<string>(firstDayOfMonth);
   const [toDate, setToDate] = useState<string>(todayStr);
 
@@ -131,15 +131,15 @@ export const SupplierStatementView: React.FC = () => {
   const handleQuickPeriod = (preset: 'thisMonth' | 'lastMonth' | 'thisYear' | 'all') => {
     const today = new Date();
     let f = '';
-    let t = today.toISOString().split('T')[0];
+    let t = localDateInput(today);
 
     if (preset === 'thisMonth') {
-      f = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), today.getMonth(), 1));
     } else if (preset === 'lastMonth') {
-      f = new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString().split('T')[0];
-      t = new Date(today.getFullYear(), today.getMonth(), 0).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+      t = localDateInput(new Date(today.getFullYear(), today.getMonth(), 0));
     } else if (preset === 'thisYear') {
-      f = new Date(today.getFullYear(), 0, 1).toISOString().split('T')[0];
+      f = localDateInput(new Date(today.getFullYear(), 0, 1));
     } else if (preset === 'all') {
       f = '2020-01-01';
     }
@@ -179,7 +179,7 @@ export const SupplierStatementView: React.FC = () => {
           <span className="text-slate-600">Supplier Statement of Account</span>
         </div>
         <div className="text-xs text-gray-500 font-medium normal-case">
-          Plot 5254 Mukwa Road, Lusaka • TPIN: 1001849201
+          {company.address} • TPIN: {company.tpin}
         </div>
       </div>
 

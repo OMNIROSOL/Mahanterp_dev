@@ -11,6 +11,7 @@ const EditBankAccountView = () => {
     const [name, setName] = useState('');
     const [code, setCode] = useState('');
     const [currency, setCurrency] = useState('ZMW');
+    const [bankDetails, setBankDetails] = useState<Record<string, string>>({});
     const [division, setDivision] = useState('');
     const [hasIBAN, setHasIBAN] = useState(false);
     const [ibanValue, setIbanValue] = useState('');
@@ -29,6 +30,7 @@ const EditBankAccountView = () => {
                     setName(account.name);
                     setCode(account.code || '');
                     setCurrency(account.currency || 'ZMW');
+                    setBankDetails(account.bankDetails || {});
                     setDivision(account.division || '');
                     setIsInactive(!account.isPaymentAccount);
                     // Add other fields if available in the model
@@ -49,6 +51,7 @@ const EditBankAccountView = () => {
                 name: name.toUpperCase(),
                 code,
                 currency,
+            bankDetails,
                 division,
                 isPaymentAccount: true,
                 inactive: isInactive
@@ -124,6 +127,10 @@ const EditBankAccountView = () => {
                                 />
                             </div>
                         </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {Object.entries({ bankName: 'Bank name', accountNumber: 'Account number', branch: 'Branch', swift: 'SWIFT code', beneficiary: 'Beneficiary' }).map(([key, label]) => <label className="block text-sm" key={key}>{label}<input className="block w-full border rounded px-3 py-2 mt-1" value={bankDetails[key] || ''} onChange={e => setBankDetails(prev => ({ ...prev, [key]: e.target.value }))} /></label>)}
+                    </div>
 
                         {/* Currency */}
                         <div className="space-y-1.5">

@@ -213,6 +213,7 @@ const ViewBankAccountView = () => {
                                     <tr className="border-b-2 border-slate-200 bg-slate-50/80 text-[10px] font-black text-slate-500 uppercase tracking-wider">
                                         <th className="py-2.5 px-3">Date</th>
                                         <th className="py-2.5 px-3">Transaction</th>
+                                        <th className="py-2.5 px-3">Description</th>
                                         <th className="py-2.5 px-3">Contra Account</th>
                                         <th className="py-2.5 px-3 text-right">Debit (In)</th>
                                         <th className="py-2.5 px-3 text-right">Credit (Out)</th>
@@ -230,9 +231,10 @@ const ViewBankAccountView = () => {
 
                                             {/* Transaction */}
                                             <td className="py-2.5 px-3 font-semibold text-slate-800">
-                                                <span>{entry.transactionType || '—'}</span>
+                                                {entry.viewUrl ? <Link className="text-blue-700 hover:underline" to={entry.viewUrl}>{entry.transactionType || 'View document'}</Link> : <span>{entry.transactionType || '—'}</span>}
                                             </td>
 
+                                            <td className="py-2.5 px-3 text-slate-600">{entry.description || '—'}</td>
                                             {/* Contra Account */}
                                             <td className="py-2.5 px-3 text-slate-600">
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700">
@@ -301,7 +303,7 @@ const ViewBankAccountView = () => {
                                 </tbody>
                                 <tfoot>
                                     <tr className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-900 text-xs">
-                                        <td colSpan={3} className="py-3 px-3 uppercase text-[10px] tracking-wider text-slate-500">
+                                        <td colSpan={4} className="py-3 px-3 uppercase text-[10px] tracking-wider text-slate-500">
                                             Total Period Movements:
                                         </td>
                                         <td className="py-3 px-3 text-right font-mono text-indigo-700">

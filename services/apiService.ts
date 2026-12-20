@@ -128,7 +128,12 @@ export const apiService = {
   updateCreditNote: (id: string, data: any) => api.put(`/credit-notes/${id}`, data).then(res => res.data),
 
   getDebitNotes: () => api.get('/debit-notes').then(res => res.data),
+  getPostingReport: (id: string, params: Record<string, string>) => api.get(`/reports/posting/${id}`, { params }).then(res => res.data),
+  getPostingSettings: () => api.get('/settings/posting').then(res => res.data),
+  savePostingSettings: (data: any) => api.put('/settings/posting', data).then(res => res.data),
+  runRecurringInvoices: () => api.post('/settings/posting/recurring/run').then(res => res.data),
   createDebitNote: (data: any) => api.post('/debit-notes', data).then(res => res.data),
+  updateDebitNote: (id: string, data: any) => api.put(`/debit-notes/${id}`, data).then(res => res.data),
 
   getTaxCodes: () => api.get('/tax-codes').then(res => res.data),
   createTaxCode: (data: any) => api.post('/tax-codes', data).then(res => res.data),

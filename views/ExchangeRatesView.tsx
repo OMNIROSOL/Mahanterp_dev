@@ -132,7 +132,7 @@ const ExchangeRatesView = () => {
               ) : rates.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/80 transition-colors group">
                   <td className="px-6 py-4 font-bold text-slate-900">
-                    {new Date(r.date).toLocaleDateString('en-GB')}
+                    {new Date(r.date).toLocaleDateString('en-GB').replace(/\//g, '.')}
                   </td>
                   <td className="px-6 py-4">
                     <span className="font-bold text-slate-900 bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-mono">{r.currencyCode}</span>
