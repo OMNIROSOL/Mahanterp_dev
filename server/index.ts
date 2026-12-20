@@ -18,6 +18,7 @@ import {
   postTransfer,
   postExpenseClaim,
   postCreditNote,
+  refreshSalesInvoiceBalance,
   postDebitNote,
   postInventoryWriteOff,
   postJournalEntryDoc,
@@ -29,6 +30,7 @@ import {
   backfillUnpostedDocuments,
   listReceiptAllocations,
   listPaymentAllocations,
+  purchaseDebitCredits,
   ensureAllocationTables,
   customersMoneyPositions,
   suppliersMoneyPositions,
@@ -36,13 +38,17 @@ import {
 } from './ledger';
 import { currencyCode, ensureMultiCurrencyColumns, resolveRateAtDate } from './currency';
 import { employeePayload, ensureHrTables } from './hr';
+import { loadQuantityPositions, refreshPurchaseOrderStatus } from './stockQuantities';
+import { registerPostingReports } from './postingReports';
+import { registerPostingSettings, validateCustomFields } from './postingSettings';
+import { generateNextReference as nextDocumentReference } from './documentReferences';
 import { ensurePayrollTables, registerPayrollRoutes } from './payroll';
 import { registerMilReportRoutes } from './milReports';
 import { ensurePhase5Tables, registerPhase5Routes, checkLockDate } from './phase5';
 
 const app = express();
 console.log('Connecting to DB:', process.env.DATABASE_URL ? 'URL found' : 'URL MISSING');
-const pool = new Pool({
+export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   connectionTimeoutMillis: 10000, // Increased timeout
   idleTimeoutMillis: 30000,
@@ -116,37 +122,32 @@ const adjustItemInventory = async (
 ) => {
   console.log(`[INVENTORY ADJUST] ItemID: ${itemId}, QtyChange: ${qtyChange}, Type: ${transactionType}, SrcDoc: ${sourceDocumentId}, Location: ${locationNameOrId}`);
   
-  // 1. Update the Item's qtyOnHand
+  const affectsOwned = ['Debit Note', 'Credit Note', 'Write-Off'].includes(transactionType);
+  // Custody documents change physical stock; returns and write-offs also change ownership.
   const updatedItem = await tx.item.update({
     where: { id: itemId },
     data: {
       qtyOnHand: {
         increment: qtyChange
-      }
+      },
+      ...(affectsOwned ? { qtyOwned: { increment: qtyChange } } : {})
     }
   });
   console.log(`[INVENTORY ADJUST] New qtyOnHand for item ${itemId}: ${updatedItem.qtyOnHand}`);
 
   // 2. Resolve locationId
-  let locationId = '47f9e354-a859-425e-9b2a-235d52805925'; // Default Main Warehouse
-  if (locationNameOrId) {
-    const loc = await tx.location.findFirst({
-      where: {
-        OR: [
-          { id: locationNameOrId.length === 36 ? locationNameOrId : undefined },
-          { name: locationNameOrId }
-        ]
-      }
-    });
-    if (loc) {
-      locationId = loc.id;
-    }
-  }
+  const requestedLocation = locationNameOrId || 'Main Warehouse';
+  const isLocationId = /^[0-9a-f-]{36}$/i.test(requestedLocation);
+  const loc = await tx.location.findFirst({
+    where: isLocationId ? { id: requestedLocation } : { name: requestedLocation }
+  });
+  if (!loc) throw new Error(`Inventory location not found: ${requestedLocation}`);
+  const locationId = loc.id;
   
   // 2.5. Validate negative stock
   if (qtyChange < 0) {
     const locationStock = await tx.stockLedger.aggregate({
-      where: { itemId, locationId },
+      where: { itemId, locationId, dimension: { not: 'owned' } },
       _sum: { qtyChange: true }
     });
     const currentQty = Number(locationStock._sum.qtyChange || 0);
@@ -164,6 +165,7 @@ const adjustItemInventory = async (
       locationId,
       qtyChange,
       transactionType,
+      dimension: affectsOwned ? 'both' : 'physical',
       sourceDocumentId
     }
   });
@@ -629,7 +631,7 @@ app.get('/api/items/:id/locations', async (req, res) => {
     const { id } = req.params;
     const stockByLocation = await prisma.stockLedger.groupBy({
       by: ['locationId'],
-      where: { itemId: id },
+      where: { itemId: id, dimension: { not: 'owned' } },
       _sum: { qtyChange: true },
     });
     
@@ -756,76 +758,7 @@ app.patch('/api/delivery-notes/:id', async (req, res) => {
   }
 });
 
-const generateNextReference = async (type: string, tx: any = prisma) => {
-  let count = 0;
-  let prefix = '';
-
-  console.log(`[REF GEN] Generating next reference for type: ${type}`);
-
-  const getNextNum = async (model: any, pref: string) => {
-    const records = await model.findMany({
-      where: { reference: { startsWith: pref, mode: 'insensitive' } },
-      select: { reference: true }
-    });
-    console.log(`[REF GEN] Found ${records.length} records starting with ${pref}`);
-    let max = 0;
-    records.forEach((r: any) => {
-      const parts = r.reference.split('-');
-      const num = parseInt(parts[parts.length - 1]);
-      if (!isNaN(num) && num > max) max = num;
-    });
-    return max;
-  };
-
-  const getNextCodeNum = async (model: any, pref: string) => {
-    const records = await model.findMany({
-      where: { code: { startsWith: pref, mode: 'insensitive' } },
-      select: { code: true }
-    });
-    let max = 0;
-    records.forEach((r: any) => {
-      const parts = r.code.split('-');
-      const num = parseInt(parts[parts.length - 1]);
-      if (!isNaN(num) && num > max) max = num;
-    });
-    return max;
-  };
-
-  switch (type) {
-    case 'invoice': count = await getNextNum(tx.invoice, 'INV-'); prefix = 'INV'; break;
-    case 'quote':
-    case 'sales-quote':
-    case 'sales-quotes': count = await getNextNum(tx.salesQuote, 'SQ-'); prefix = 'SQ'; break;
-    case 'employee':
-      await ensureHrTables(tx);
-      count = await getNextCodeNum(tx.employee, 'EMP-');
-      prefix = 'EMP';
-      break;
-    case 'order': count = await getNextNum(tx.salesOrder, 'SO-'); prefix = 'SO'; break;
-    case 'delivery': count = await getNextNum(tx.deliveryNote, 'DN-'); prefix = 'DN'; break;
-    case 'receipt': count = await getNextNum(tx.receipt, 'RCP-'); prefix = 'RCP'; break;
-    case 'payment': count = await getNextNum(tx.payment, 'PAY-'); prefix = 'PAY'; break;
-    case 'purchase-quote':
-    case 'purchase-enquiry': count = await getNextNum(tx.purchaseEnquiry, 'PE-'); prefix = 'PE'; break;
-    case 'purchase-order': count = await getNextNum(tx.purchaseOrder, 'PO-'); prefix = 'PO'; break;
-    case 'purchase-invoice': count = await getNextNum(tx.invoices, 'PINV-'); prefix = 'PINV'; break;
-    case 'customer': count = await getNextCodeNum(tx.customer, 'CUST-'); prefix = 'CUST'; break;
-    case 'supplier': count = await getNextCodeNum(tx.suppliers, 'SUP-'); prefix = 'SUP'; break;
-    case 'inventory-transfer': count = await getNextNum(tx.inventoryTransfer, 'TR-'); prefix = 'TR'; break;
-    case 'inventory-write-off': count = await getNextNum(tx.inventoryWriteOff, 'WO-'); prefix = 'WO'; break;
-    case 'goods-received-note': count = await getNextNum(tx.goodsReceivedNote, 'GRN-'); prefix = 'GRN'; break;
-    case 'inter-account-transfer': count = await getNextNum(tx.interAccountTransfer, 'IAT-'); prefix = 'IAT'; break;
-    case 'journal-entry':
-    case 'journal': count = await getNextNum(tx.journalEntry, 'JE-'); prefix = 'JE'; break;
-    case 'debit-note': count = await getNextNum(tx.debitNote, 'DN-'); prefix = 'DN'; break;
-    case 'credit-note': count = await getNextNum(tx.creditNote, 'CN-'); prefix = 'CN'; break;
-    default: throw new Error('Invalid document type');
-  }
-
-  const nextRef = `${prefix}-${(count + 1).toString().padStart(4, '0')}`;
-  console.log(`[REF GEN] Result: ${nextRef}`);
-  return nextRef;
-};
+const generateNextReference = (type: string, tx: any = prisma) => nextDocumentReference(type, tx);
 
 // Root endpoint
 app.get('/', (req, res) => {
@@ -849,10 +782,12 @@ app.get('/api/customers', async (req, res) => {
       orderBy: { createdAt: 'desc' }
     });
     const positions = await customersMoneyPositions(prisma, customers);
+    const quantities = await loadQuantityPositions(prisma);
     const customersWithBalance = customers.map(customer => {
       const pos = positions[customer.id] || { debit: 0, debitBase: 0, advance: 0, advanceBase: 0, balance: 0, balanceBase: 0 };
       return {
         ...customer,
+        ...(quantities.customers.get(customer.id) || { qtyToDeliver: 0 }),
         debit: pos.debit,
         debitBase: pos.debitBase,
         advance: pos.advance,
@@ -1085,6 +1020,7 @@ app.get('/api/customers/:id/statement', async (req, res) => {
     }
 
     for (const cn of creditNotes) {
+      if (['Draft', 'Cancelled', 'Void'].includes(cn.status)) continue;
       const cnDate = cn.issueDate || cn.createdAt || new Date();
       allTx.push({
         id: cn.id,
@@ -1096,6 +1032,17 @@ app.get('/api/customers/:id/statement', async (req, res) => {
         debit: 0,
         credit: Number(cn.grandTotal || 0)
       });
+    }
+
+    const journals = await prisma.journalEntryLine.findMany({ where: { customerId: id }, include: { journal: true } });
+    for (const line of journals) {
+      const date = line.journal.date;
+      const foreign = currencyCode(customer.currency) !== 'ZMW';
+      allTx.push({ id: line.journalId, dateObj: new Date(date), date: formatToDMY(date),
+        transactionType: 'Journal Entry', reference: line.journal.reference,
+        description: line.description || line.journal.description || '',
+        debit: Number(foreign ? line.foreignDebit : line.debit) || 0,
+        credit: Number(foreign ? line.foreignCredit : line.credit) || 0 });
     }
 
     allTx.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
@@ -1208,6 +1155,7 @@ app.get('/api/suppliers/:id/statement', async (req, res) => {
     }
 
     for (const dn of debitNotes) {
+      if (['Draft', 'Cancelled', 'Void'].includes(dn.status)) continue;
       const dnDate = dn.issueDate || dn.createdAt || new Date();
       allTx.push({
         id: dn.id,
@@ -1219,6 +1167,17 @@ app.get('/api/suppliers/:id/statement', async (req, res) => {
         debit: Number(dn.amount || (dn as any).grandTotal || 0),
         credit: 0
       });
+    }
+
+    const journals = await prisma.journalEntryLine.findMany({ where: { supplierId: id }, include: { journal: true } });
+    for (const line of journals) {
+      const date = line.journal.date;
+      const foreign = currencyCode(supplier.currency) !== 'ZMW';
+      allTx.push({ id: line.journalId, dateObj: new Date(date), date: formatToDMY(date),
+        transactionType: 'Journal Entry', reference: line.journal.reference,
+        description: line.description || line.journal.description || '',
+        debit: Number(foreign ? line.foreignDebit : line.debit) || 0,
+        credit: Number(foreign ? line.foreignCredit : line.credit) || 0 });
     }
 
     allTx.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
@@ -1306,6 +1265,7 @@ app.put('/api/customers/:id', async (req, res) => {
 app.get('/api/items', async (req, res) => {
   try {
     const items = await prisma.item.findMany();
+    const quantities = await loadQuantityPositions(prisma);
     const unitCosts = await prisma.inventoryUnitCost.findMany({
       orderBy: [
         { date: 'desc' },
@@ -1326,9 +1286,10 @@ app.get('/api/items', async (req, res) => {
       const qtyOnHandVal = Number(item.qtyOnHand) || 0;
       return {
         ...item,
+        ...(quantities.items.get(item.id) || { qtyToDeliver: 0, qtyToReceive: 0, qtyOnOrder: 0 }),
         avgCost,
         averageCost: avgCost,
-        totalValue: qtyOnHandVal * avgCost
+        totalValue: Number(item.qtyOwned) * avgCost
       };
     });
     
@@ -1362,7 +1323,7 @@ app.get('/api/items/:id', async (req, res) => {
       ...item,
       avgCost,
       averageCost: avgCost,
-      totalValue: qtyOnHandVal * avgCost
+      totalValue: Number(item.qtyOwned) * avgCost
     });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
@@ -1372,24 +1333,33 @@ app.get('/api/items/:id', async (req, res) => {
 app.post('/api/items', async (req, res) => {
   const { itemCode, itemName, unitName, sellingPrice, purchasePrice, marginPercentage, qtyOnHand, description, imageUrl, category } = req.body;
   try {
-    const result = await prisma.item.create({
-      data: { itemCode, itemName, unitName, sellingPrice, purchasePrice, marginPercentage: marginPercentage ? Number(marginPercentage) : 0, qtyOnHand, description, imageUrl, category }
+    const openingQuantity = Number(qtyOnHand || 0);
+    if (!Number.isFinite(openingQuantity) || openingQuantity < 0) return res.status(400).json({ error: 'Opening quantity must be nonnegative' });
+    const result = await prisma.$transaction(async (tx) => {
+    const saved = await tx.item.create({
+      data: { itemCode, itemName, unitName, sellingPrice, purchasePrice, marginPercentage: marginPercentage ? Number(marginPercentage) : 0, qtyOnHand: openingQuantity, qtyOwned: openingQuantity, description, imageUrl, category }
     });
 
+    if (openingQuantity > 0) {
+      const location = await tx.location.upsert({ where: { name: 'Main Warehouse' }, create: { name: 'Main Warehouse' }, update: {} });
+      await tx.stockLedger.create({ data: { itemId: saved.id, locationId: location.id, qtyChange: openingQuantity, transactionType: 'Opening Balance', dimension: 'both' } });
+    }
     if (purchasePrice !== undefined) {
-      await prisma.inventoryUnitCost.create({
+      await tx.inventoryUnitCost.create({
         data: {
-          itemId: result.id,
-          itemName: result.itemName,
+          itemId: saved.id,
+          itemName: saved.itemName,
           unitCost: purchasePrice,
           marginPercent: marginPercentage ? Number(marginPercentage) : 0,
           minSellingPrice: sellingPrice || 0,
-          category: result.category,
+          category: saved.category,
           division: 'WAREHOUSE'
         }
       });
     }
 
+    return saved;
+    });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
@@ -1788,6 +1758,7 @@ app.get('/api/invoices/:id/transactions', async (req, res) => {
 app.post('/api/invoices', async (req, res) => {
   const { customerId, reference, items, grandTotal, balanceDue, docOptions, dueDate, issueDate, description, currency, exchangeRate } = req.body;
   try {
+    await validateCustomFields(prisma, 'invoice', docOptions);
     await checkLockDate(prisma, issueDate);
     const code = currencyCode(currency);
     const rate = code === 'ZMW' ? 1 : (Number(exchangeRate) || await resolveRateAtDate(prisma, issueDate, code));
@@ -1798,6 +1769,7 @@ app.post('/api/invoices', async (req, res) => {
           reference,
           grandTotal,
           balanceDue,
+          status: req.body.status || 'Unpaid',
           currency: code,
           exchangeRate: rate,
           issueDate: parseDate(issueDate),
@@ -1838,6 +1810,7 @@ app.put('/api/invoices/:id', async (req, res) => {
   const { id } = req.params;
   const { customerId, reference, items, grandTotal, balanceDue, docOptions, dueDate, issueDate, description, currency, exchangeRate } = req.body;
   try {
+    await validateCustomFields(prisma, 'invoice', docOptions);
     await checkLockDate(prisma, issueDate);
     const code = currencyCode(currency);
     const rate = code === 'ZMW' ? 1 : (Number(exchangeRate) || await resolveRateAtDate(prisma, issueDate, code));
@@ -1850,6 +1823,7 @@ app.put('/api/invoices/:id', async (req, res) => {
           reference,
           grandTotal,
           balanceDue,
+          status: req.body.status || 'Unpaid',
           currency: code,
           exchangeRate: rate,
           issueDate: parseDate(issueDate),
@@ -2459,6 +2433,7 @@ app.get('/api/suppliers', async (req, res) => {
       orderBy: { created_at: 'desc' }
     });
     const positions = await suppliersMoneyPositions(prisma, suppliers);
+    const quantities = await loadQuantityPositions(prisma);
     const suppliersWithCounts = suppliers.map(supplier => {
       const pos = positions[supplier.id] || { debit: 0, debitBase: 0, advance: 0, advanceBase: 0, balance: 0, balanceBase: 0 };
       const activeEnquiries = (supplier.purchaseEnquiries || []).filter((q: any) => {
@@ -2479,6 +2454,7 @@ app.get('/api/suppliers', async (req, res) => {
 
       return {
         ...supplier,
+        ...(quantities.suppliers.get(supplier.id) || { qtyToReceive: 0, qtyOnOrder: 0 }),
         debit: pos.debit,
         debitBase: pos.debitBase,
         advance: pos.advance,
@@ -2535,6 +2511,7 @@ app.get('/api/suppliers/:id/invoices', async (req, res) => {
       include: { suppliers: true },
       orderBy: { created_at: 'asc' }
     });
+    const debitCredits = await purchaseDebitCredits(prisma);
     const allocs: any[] = await listPaymentAllocations(prisma);
     const paidMap: Record<string, number> = {};
     for (const a of allocs) {
@@ -2543,7 +2520,7 @@ app.get('/api/suppliers/:id/invoices', async (req, res) => {
     res.json(invs.map((inv) => {
       const grand = Number(inv.grand_total || 0);
       const paid = paidMap[inv.id] || 0;
-      const due = Math.max(0, Math.round((grand - paid) * 100) / 100);
+      const due = Math.max(0, Math.round((grand - paid - (debitCredits[inv.id] || 0)) * 100) / 100);
       return {
         id: inv.id,
         reference: inv.reference,
@@ -2656,7 +2633,7 @@ app.post('/api/receipts', async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const receipt = await tx.receipt.create({
         data: {
-          reference,
+          reference: reference || await generateNextReference('receipt', tx),
           date: date ? new Date(date) : undefined,
           paidByContact,
           receivedInAccount,
@@ -2901,6 +2878,19 @@ app.get('/api/accounts/:id/ledger', async (req, res) => {
       }
     }) : [];
 
+    const descriptions = new Map<string, string>();
+    if (docIds.length) {
+      const sources = await Promise.all([
+        prisma.receipt.findMany({ where: { id: { in: docIds } } }),
+        prisma.payment.findMany({ where: { id: { in: docIds } } }),
+        prisma.interAccountTransfer.findMany({ where: { id: { in: docIds } } }),
+        prisma.journalEntry.findMany({ where: { id: { in: docIds } } }),
+        prisma.invoices.findMany({ where: { id: { in: docIds } } }),
+        prisma.invoice.findMany({ where: { id: { in: docIds } } }),
+      ]);
+      for (const documents of sources) for (const doc of documents as any[]) descriptions.set(doc.id, doc.description || doc.docOptions?.description || '');
+    }
+
     const contraByDoc: Record<string, string[]> = {};
     for (const ce of contraEntries) {
       if (ce.source_document_id) {
@@ -2934,7 +2924,7 @@ app.get('/api/accounts/:id/ledger', async (req, res) => {
         return { viewUrl: `/credit-notes/view/${docId}`, editUrl: `/credit-notes/edit/${docId}` };
       }
       if (t.includes('journal')) {
-        return { viewUrl: `/journal-entries`, editUrl: `/journal-entries/edit/${docId}` };
+        return { viewUrl: `/journal-entries/view/${docId}`, editUrl: `/journal-entries/edit/${docId}` };
       }
       if (t.includes('expense')) {
         return { viewUrl: `/expense-claims`, editUrl: `/expense-claims/edit/${docId}` };
@@ -2968,6 +2958,7 @@ app.get('/api/accounts/:id/ledger', async (req, res) => {
         id: entry.id,
         date: entry.transactionDate,
         transactionType: entry.transactionType,
+        description: descriptions.get(entry.source_document_id) || '',
         sourceDocumentId: entry.source_document_id,
         contraAccount,
         viewUrl,
@@ -3287,7 +3278,7 @@ app.post('/api/accounts', async (req, res) => {
 
 app.post('/api/bank-accounts', async (req, res) => {
   try {
-    const { name, code, type, isPaymentAccount, currency } = req.body;
+    const { name, code, type, isPaymentAccount, currency, bankDetails } = req.body;
     const uniqueCode = (typeof code === 'string' && code.trim()) ? code.trim() : `BNK-${Date.now()}`;
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Account name is required' });
@@ -3299,6 +3290,7 @@ app.post('/api/bank-accounts', async (req, res) => {
         accountType: type || 'Asset',
         isPaymentAccount: isPaymentAccount ?? true,
         currency: currencyCode(currency),
+        bankDetails: bankDetails || {},
       }
     });
     res.json(result);
@@ -3313,7 +3305,7 @@ app.post('/api/bank-accounts', async (req, res) => {
 
 app.put('/api/bank-accounts/:id', async (req, res) => {
   try {
-    const { name, code, type, isPaymentAccount, inactive, currency } = req.body;
+    const { name, code, type, isPaymentAccount, inactive, currency, bankDetails } = req.body;
     const dataToUpdate: any = {
       name,
       accountType: type,
@@ -3324,6 +3316,7 @@ app.put('/api/bank-accounts/:id', async (req, res) => {
       dataToUpdate.code = code;
     }
     if (currency) dataToUpdate.currency = currencyCode(currency);
+    if (bankDetails !== undefined) dataToUpdate.bankDetails = bankDetails;
     const result = await prisma.chartOfAccount.update({
       where: { id: req.params.id },
       data: dataToUpdate
@@ -3995,12 +3988,24 @@ app.get('/api/items/:id/transactions', async (req, res) => {
     });
     
     const enriched = await Promise.all(transactions.map(async (t: any) => {
-      let reference = null;
+      let reference = t.transactionType === 'Opening Balance' ? 'Opening Balance' : null;
       if (t.sourceDocumentId) {
-        if (t.transactionType === 'Delivery Note') {
+        if (t.transactionType === 'Purchase Invoice') {
+          const doc = await prisma.invoices.findUnique({ where: { id: t.sourceDocumentId } });
+          reference = doc?.reference;
+        } else if (t.transactionType === 'Sales Invoice') {
+          const doc = await prisma.invoice.findUnique({ where: { id: t.sourceDocumentId } });
+          reference = doc?.reference;
+        } else if (t.transactionType === 'Credit Note') {
+          const doc = await prisma.creditNote.findUnique({ where: { id: t.sourceDocumentId } });
+          reference = doc?.reference;
+        } else if (t.transactionType === 'Debit Note') {
+          const doc = await prisma.debitNote.findUnique({ where: { id: t.sourceDocumentId } });
+          reference = doc?.reference;
+        } else if (t.transactionType === 'Delivery Note') {
           const doc = await prisma.deliveryNote.findUnique({ where: { id: t.sourceDocumentId } });
           reference = doc?.reference;
-        } else if (t.transactionType === 'GRN') {
+        } else if (t.transactionType === 'GRN' || t.transactionType === 'Goods Received') {
           const doc = await prisma.goodsReceivedNote.findUnique({ where: { id: t.sourceDocumentId } });
           reference = doc?.reference;
         } else if (t.transactionType === 'Transfer Out' || t.transactionType === 'Transfer In') {
@@ -4117,7 +4122,7 @@ app.patch('/api/inventory-write-offs/:id', async (req, res) => {
         if (item) {
           await tx.item.update({
             where: { id: item.id },
-            data: { qtyOnHand: { increment: Number(existing.qty) } }
+            data: { qtyOnHand: { increment: Number(existing.qty) }, qtyOwned: { increment: Number(existing.qty) } }
           });
         }
         await tx.stockLedger.deleteMany({
@@ -4188,7 +4193,7 @@ app.put('/api/inventory-write-offs/:id', async (req, res) => {
         if (oldItem) {
           await tx.item.update({
             where: { id: oldItem.id },
-            data: { qtyOnHand: { increment: Number(existing.qty) } }
+            data: { qtyOnHand: { increment: Number(existing.qty) }, qtyOwned: { increment: Number(existing.qty) } }
           });
         }
         await tx.stockLedger.deleteMany({ where: { sourceDocumentId: id } });
@@ -4274,78 +4279,66 @@ app.get('/api/debit-notes/:id', async (req, res) => {
   }
 });
 
-app.post('/api/debit-notes', async (req, res) => {
-  const { reference, issueDate, supplierId, customerId, amount, description, items, docOptions, status, currency } = req.body;
+const saveDebitNote = async (req: any, res: any) => {
   try {
-    let finalRef = reference;
-    if (!finalRef) {
-      const count = await prisma.debitNote.count();
-      finalRef = `DN-${String(count + 1).padStart(4, '0')}`;
-    }
-
-    const debitNote = await prisma.$transaction(async (tx) => {
-      const dn = await tx.debitNote.create({
-        data: {
-          reference: finalRef,
-          issueDate: new Date(issueDate),
-          supplierId: supplierId || null,
-          customerId: customerId || null,
-          amount: amount || 0,
-          description: description || '',
-          docOptions: docOptions || {},
-          status: status || 'Draft',
-          currency: currency || 'ZMW',
-          items: {
-            create: items.map((item: any) => ({
-              itemId: item.itemId || null,
-              description: item.description || '',
-              account: item.account || 'Inventory on hand',
-              qty: item.qty || 1,
-              unitPrice: item.unitPrice || 0,
-              totalAmount: item.totalAmount || 0,
-              taxCode: item.taxCode || null,
-              discount: item.discount || 0
-            }))
-          }
+    const body = req.body;
+    await checkLockDate(prisma, body.issueDate);
+    const saved = await prisma.$transaction(async (tx) => {
+      const existing = req.params.id ? await tx.debitNote.findUnique({ where: { id: req.params.id } }) : null;
+      if (req.params.id && !existing) throw new Error('Debit note not found');
+      if (existing) {
+        const oldStock = await tx.stockLedger.findMany({ where: { sourceDocumentId: existing.id } });
+        for (const row of oldStock) {
+          await tx.item.update({ where: { id: row.itemId }, data: {
+            qtyOnHand: { decrement: Number(row.qtyChange) }, qtyOwned: { decrement: Number(row.qtyChange) }
+          } });
         }
-      });
-
-      if (status !== 'Draft') {
-        try {
-          await postDebitNote(tx, { ...dn, items, supplierId, customerId, amount });
-        } catch (ledgerErr: any) {
-          console.error('Failed to post debit note to ledger:', ledgerErr);
+        await tx.stockLedger.deleteMany({ where: { sourceDocumentId: existing.id } });
+        await reverseJournal(tx, existing.id);
+      }
+      const code = currencyCode(body.currency);
+      const rate = code === 'ZMW' ? 1 : Number(body.exchangeRate || body.docOptions?.exchangeRate) || await resolveRateAtDate(tx, body.issueDate, code);
+      const opts = body.docOptions || {};
+      const invoiceId = opts.purchaseInvoiceId;
+      if (invoiceId && invoiceId !== 'Automatic') {
+        const invoice = await tx.invoices.findUnique({ where: { id: invoiceId } });
+        if (!invoice || invoice.supplier_id !== body.supplierId || currencyCode(invoice.currency) !== code) {
+          throw new Error('Select a purchase invoice for this supplier and currency');
         }
-
-        if (supplierId) {
-          await tx.suppliers.update({
-            where: { id: supplierId },
-            data: { balance: { decrement: amount || 0 } }
-          });
-        }
-        if (customerId) {
-          await tx.customer.update({
-            where: { id: customerId },
-            data: { balance: { increment: amount || 0 } }
-          });
-        }
-
-        for (const item of items) {
-          if (item.itemId && (item.account === 'Inventory on hand' || !item.account)) {
-            await adjustItemInventory(item.itemId, -(item.qty || 0), 'Debit Note', dn.id, null, tx);
+      }
+      const data: any = {
+        reference: body.reference || existing?.reference || await generateNextReference('debit-note', tx),
+        issueDate: parseDate(body.issueDate) || new Date(), supplierId: body.supplierId || null,
+        customerId: body.customerId || null, amount: Number(body.amount) || 0,
+        description: body.description || '', currency: code, exchangeRate: rate,
+        status: body.status || 'Posted', docOptions: opts,
+        items: { ...(existing ? { deleteMany: {} } : {}), create: (body.items || []).map((item: any) => ({
+          itemId: item.itemId || null, description: item.description || '',
+          account: item.account || 'Inventory on hand', qty: Number(item.qty) || 0,
+          unitPrice: Number(item.unitPrice) || 0, totalAmount: Number(item.totalAmount) || 0,
+          taxCode: item.taxCode || 'No tax', discount: Number(item.discount) || 0,
+        })) },
+      };
+      const note = existing
+        ? await tx.debitNote.update({ where: { id: existing.id }, data, include: { items: true } })
+        : await tx.debitNote.create({ data, include: { items: true } });
+      if (!['Draft', 'Cancelled', 'Void'].includes(note.status)) {
+        await postDebitNote(tx, note);
+        for (const item of note.items) {
+          if (item.itemId && /inventory/i.test(item.account || '')) {
+            await adjustItemInventory(item.itemId, -Number(item.qty), 'Debit Note', note.id, opts.deliveryLocation, tx);
           }
         }
       }
-
-      return dn;
+      return note;
     });
-
-    res.json(debitNote);
+    res.json(saved);
   } catch (err: any) {
-    console.error('Error creating debit note:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 400).json({ error: err.message });
   }
-});
+};
+app.post('/api/debit-notes', saveDebitNote);
+app.put('/api/debit-notes/:id', saveDebitNote);
 app.get('/api/credit-notes', async (req, res) => {
   try {
     const creditNotes = await prisma.creditNote.findMany({
@@ -4379,7 +4372,8 @@ app.post('/api/credit-notes', async (req, res) => {
     }
     const finalAmount = Number(grandTotal ?? req.body.amount) || 0;
 
-    const newNote = await prisma.creditNote.create({
+    const newNote = await prisma.$transaction(async (tx) => {
+    const saved = await tx.creditNote.create({
       data: {
         reference: finalRef,
         issueDate: issueDate ? new Date(issueDate) : new Date(),
@@ -4387,6 +4381,7 @@ app.post('/api/credit-notes', async (req, res) => {
         salesInvoiceId: salesInvoiceId || null,
         description,
         currency: currency || 'ZMW',
+        exchangeRate: Number(req.body.exchangeRate) || 1,
         grandTotal: finalAmount,
         balance: Number(balance ?? finalAmount) || 0,
         status: status || 'Open',
@@ -4405,11 +4400,9 @@ app.post('/api/credit-notes', async (req, res) => {
       },
       include: { items: true, customer: true }
     });
-    try {
-      await postCreditNote(prisma, newNote);
-    } catch (ledgerErr: any) {
-      console.error('Failed to post credit note to ledger:', ledgerErr);
-    }
+    await postCreditNote(tx, saved);
+    return saved;
+    });
     res.json(newNote);
   } catch (err) {
     console.error('Error creating credit note:', err);
@@ -4422,10 +4415,9 @@ app.put('/api/credit-notes/:id', async (req, res) => {
     const { id } = req.params;
     const { reference, issueDate, description, currency, items, options, grandTotal, balance, status, salesInvoiceId } = req.body;
 
-    // Delete existing items to recreate
-    await prisma.creditNoteItem.deleteMany({ where: { creditNoteId: id } });
-
-    const updatedNote = await prisma.creditNote.update({
+    const updatedNote = await prisma.$transaction(async (tx) => {
+    const previous = await tx.creditNote.findUnique({ where: { id } });
+    const saved = await tx.creditNote.update({
       where: { id },
       data: {
         reference,
@@ -4433,11 +4425,13 @@ app.put('/api/credit-notes/:id', async (req, res) => {
         salesInvoiceId: salesInvoiceId || null,
         description,
         currency,
+        exchangeRate: Number(req.body.exchangeRate) || 1,
         grandTotal: Number(grandTotal) || 0,
         balance: Number(balance) || 0,
         status,
         docOptions: { ...(options || {}), salesInvoiceId: salesInvoiceId || null },
         items: {
+          deleteMany: {},
           create: items.map((i: any) => ({
             itemId: i.itemId || null,
             description: i.description || i.item || '',
@@ -4451,11 +4445,10 @@ app.put('/api/credit-notes/:id', async (req, res) => {
       },
       include: { items: true, customer: true }
     });
-    try {
-      await postCreditNote(prisma, updatedNote);
-    } catch (ledgerErr: any) {
-      console.error('Failed to post credit note update to ledger:', ledgerErr);
-    }
+    await postCreditNote(tx, saved);
+    if (previous?.salesInvoiceId && previous.salesInvoiceId !== saved.salesInvoiceId) await refreshSalesInvoiceBalance(tx, previous.salesInvoiceId);
+    return saved;
+    });
     res.json(updatedNote);
   } catch (err) {
     console.error('Error updating credit note:', err);
@@ -4735,16 +4728,24 @@ app.get('/api/purchase-orders', async (req, res) => {
     const orders = await prisma.purchaseOrder.findMany({
       include: {
         supplier: true,
+        goodsReceivedNotes: { include: { items: true } },
         items: {
           include: { item: true }
         }
       },
       orderBy: { createdAt: 'desc' }
     });
-    const ordersWithQty = orders.map(o => ({
-      ...o,
-      qtyOnDeliver: (o.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0)
-    }));
+    const purchaseInvoices = await prisma.invoices.findMany({ include: { items: true } });
+    const ordersWithQty = orders.map(o => {
+      const qtyOnDeliver = o.items.reduce((sum, item) => sum + Number(item.qty || 0), 0);
+      const qtyReceived = o.goodsReceivedNotes.filter(g => ['Approved', 'Received'].includes(g.status))
+        .reduce((sum, g) => sum + g.items.reduce((s, i) => s + Number(i.qty || 0), 0), 0);
+      const invoiced = purchaseInvoices.filter(i => !['Draft', 'Cancelled', 'Void'].includes(i.status) &&
+        ((i.docOptions as any)?.purchaseOrderId === o.id || i.reference === o.reference));
+      const qtyInvoiced = invoiced.reduce((sum, i) => sum + i.items.reduce((v, line) => v + Number(line.qty || 0), 0), 0);
+      return { ...o, qtyOnDeliver, qtyReceived, qtyBalance: Math.max(0, qtyOnDeliver - qtyReceived),
+        qtyToReceive: Math.max(0, qtyOnDeliver - qtyReceived), qtyToInvoice: Math.max(0, qtyOnDeliver - qtyInvoiced) };
+    });
     console.log(`[PO GET] Fetched ${orders.length} orders:`, ordersWithQty.map(o => ({ ref: o.reference, status: o.status, qty: o.qtyOnDeliver })));
     res.json(ordersWithQty);
   } catch (err: any) {
@@ -4775,7 +4776,7 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
   try {
-    if (status === 'Approved' || status === 'Ordered' || status === 'Invoiced') {
+    if (status === 'Invoiced') {
       // Use a transaction: create invoice from PO data, then mark PO as Invoiced
       const result = await prisma.$transaction(async (tx) => {
         // 1. Fetch the full PO with items - use broad include
@@ -4790,6 +4791,8 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
         });
         if (!order) throw new Error('Purchase order not found');
 
+        const priorInvoice = await tx.invoices.findFirst({ where: { docOptions: { path: ['purchaseOrderId'], equals: id } } });
+        if (priorInvoice) return tx.purchaseOrder.update({ where: { id }, data: { status: 'Invoiced' } });
         const sourceItems = order.items || [];
         console.log(`[PO->PI] Found ${sourceItems.length} source items for PO ${order.reference}`);
 
@@ -4800,13 +4803,15 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
 
         const newInvoice = await tx.invoices.create({
           data: {
-            reference: order.reference,
+            reference: await generateNextReference('purchase-invoice', tx),
+            currency: order.currency,
+            exchangeRate: order.exchangeRate,
             supplier_id: order.supplierId,
             grand_total: order.amount || 0,
             status: 'Unpaid',
             due_date: dueDate,
             description: order.description || `Generated from ${order.reference}`,
-            docOptions: order.docOptions || {},
+            docOptions: { ...((order.docOptions as any) || {}), purchaseOrderId: order.id, exchangeRate: Number(order.exchangeRate || 1), currency: order.currency },
             items: {
               create: sourceItems.map((it: any) => ({
                 itemId: it.itemId || it.item_id || it.item?.id,
@@ -4814,7 +4819,7 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
                 qty: Number(it.qty || it.quantity) || 1,
                 unitPrice: Number(it.unitPrice || it.unit_price || it.price) || 0,
                 totalAmount: Number(it.totalAmount) || (Number(it.qty || it.quantity || 1) * Number(it.unitPrice || it.unit_price || 0)) || 0,
-                taxCode: it.taxCode || it.tax_code || 'VAT 16%',
+                taxCode: it.taxCode || it.tax_code || 'No tax',
                 discount: it.discount || '',
                 division: it.division || 'General',
                 account: it.account || 'Inventory'
@@ -4824,6 +4829,8 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
           include: { items: true }
         });
         console.log(`[PO->PI] Success. Created Invoice ID: ${newInvoice.id} with ${newInvoice.items?.length} items.`);
+
+        await postPurchaseInvoice(tx, newInvoice);
 
         // 3. Mark PO as Invoiced (hides from PO list)
         const updated = await tx.purchaseOrder.update({
@@ -4851,6 +4858,7 @@ app.patch('/api/purchase-orders/:id', async (req, res) => {
 // --- PURCHASE INVOICES ---
 app.get('/api/purchase-invoices', async (req, res) => {
   try {
+    const debitCredits = await purchaseDebitCredits(prisma);
     const invs = await prisma.invoices.findMany({
       include: {
         suppliers: true,
@@ -4891,7 +4899,7 @@ app.get('/api/purchase-invoices', async (req, res) => {
         dueDate: inv.due_date ? formatDate(inv.due_date) : null,
         timestamp: inv.created_at ? formatDateTime(inv.created_at) : null,
         invoiceAmount: grand,
-        balanceDue: Math.max(0, Math.round((grand - paid) * 100) / 100),
+        balanceDue: Math.max(0, Math.round((grand - paid - (debitCredits[inv.id] || 0)) * 100) / 100),
         supplier: inv.suppliers?.name || 'Unknown',
         supplierId: inv.supplier_id,
         currency: inv.currency || (inv.docOptions as any)?.currency || (inv.suppliers as any)?.currency?.split(' - ')[0] || 'ZMW',
@@ -4965,13 +4973,15 @@ app.post('/api/purchase-invoices', async (req, res) => {
   const { supplierId, reference, grandTotal, dueDate, issueDate, status, description, items, docOptions, currency, exchangeRate } = req.body;
   console.log(`[PI POST] Body items:`, items?.length);
   try {
+    await validateCustomFields(prisma, 'purchase-invoice', docOptions);
     await checkLockDate(prisma, issueDate);
     const code = currencyCode(currency || (docOptions as any)?.currency);
     const rate = code === 'ZMW' ? 1 : (Number(exchangeRate) || Number((docOptions as any)?.exchangeRate) || await resolveRateAtDate(prisma, issueDate, code));
-    const result = await prisma.invoices.create({
+    const result = await prisma.$transaction(async (tx) => {
+    const saved = await tx.invoices.create({
       data: {
         supplier_id: supplierId,
-        reference: reference || `PI-${Date.now()}`,
+        reference: reference || await generateNextReference('purchase-invoice', tx),
         grand_total: Number(grandTotal) || 0,
         status: status || 'Unpaid',
         due_date: dueDate ? parseDate(dueDate) : undefined,
@@ -4996,13 +5006,10 @@ app.post('/api/purchase-invoices', async (req, res) => {
       },
       include: { items: true }
     });
-    console.log(`[PI POST] Success. Created ID: ${result.id}, Items: ${result.items?.length}`);
-
-    try {
-      await postPurchaseInvoice(prisma, result);
-    } catch (ledgerErr: any) {
-      console.error('Failed to post purchase invoice to ledger:', ledgerErr);
-    }
+    await postPurchaseInvoice(tx, saved);
+    await refreshPurchaseOrderStatus(tx, (saved.docOptions as any)?.purchaseOrderId);
+    return saved;
+    });
 
     // Populate procurement price history automatically for each item in the purchase invoice
     if (result.items && result.items.length > 0) {
@@ -5048,10 +5055,12 @@ app.put('/api/purchase-invoices/:id', async (req, res) => {
   const { supplierId, reference, grandTotal, dueDate, issueDate, status, description, items, docOptions, currency, exchangeRate } = req.body;
   console.log(`>>> [PURCHASE INVOICE PUT] UPDATING ID: ${id}`, JSON.stringify(req.body, null, 2));
   try {
+    await validateCustomFields(prisma, 'purchase-invoice', docOptions);
     await checkLockDate(prisma, issueDate);
     const code = currencyCode(currency || (docOptions as any)?.currency);
     const rate = code === 'ZMW' ? 1 : (Number(exchangeRate) || Number((docOptions as any)?.exchangeRate) || await resolveRateAtDate(prisma, issueDate, code));
-    const result = await prisma.invoices.update({
+    const result = await prisma.$transaction(async (tx) => {
+    const saved = await tx.invoices.update({
       where: { id },
       data: {
         supplier_id: supplierId,
@@ -5081,11 +5090,10 @@ app.put('/api/purchase-invoices/:id', async (req, res) => {
       },
       include: { items: true }
     });
-    try {
-      await postPurchaseInvoice(prisma, result);
-    } catch (ledgerErr: any) {
-      console.error('Failed to post purchase invoice update to ledger:', ledgerErr);
-    }
+    await postPurchaseInvoice(tx, saved);
+    await refreshPurchaseOrderStatus(tx, (saved.docOptions as any)?.purchaseOrderId);
+    return saved;
+    });
     res.json(result);
   } catch (err: any) {
     console.error('[PURCHASE INVOICE UPDATE ERROR]:', err);
@@ -5223,48 +5231,7 @@ app.get('/api/goods-received-notes', async (req, res) => {
       isPurchaseInvoice: false
     }));
 
-    const invs = await prisma.invoices.findMany({
-      include: {
-        suppliers: true,
-        items: { include: { item: true } }
-      },
-      orderBy: { created_at: 'desc' }
-    });
-
-    const activeInvs = invs.filter(inv => {
-      const opts = inv.docOptions as any;
-      return opts && opts.actAsGoodReceipt === true;
-    });
-
-    const mappedInvs = activeInvs.map(inv => ({
-      id: inv.id,
-      reference: inv.reference,
-      supplierId: inv.supplier_id,
-      supplier: inv.suppliers?.name || 'Unknown',
-      purchaseOrder: '—',
-      receivedDate: formatDate(inv.created_at || new Date()),
-      description: inv.description || '',
-      status: 'Received',
-      inventoryLocation: (inv.docOptions as any)?.inventoryLocation || 'Main Warehouse',
-      createdAt: inv.created_at,
-      isPurchaseInvoice: true,
-      items: inv.items.map(item => ({
-        id: item.id,
-        goodsReceivedNoteId: inv.id,
-        itemId: item.itemId,
-        description: item.description,
-        qty: item.qty,
-        item: item.item
-      }))
-    }));
-
-    const combined = [...mappedGrns, ...mappedInvs].sort((a, b) => {
-      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return dateB - dateA;
-    });
-
-    res.json(combined);
+    res.json(mappedGrns);
   } catch (err: any) {
     console.error('Fetch GRNs error:', err);
     res.status(500).json({ error: err.message });
@@ -5282,38 +5249,7 @@ app.get('/api/goods-received-notes/:id', async (req, res) => {
         items: { include: { item: true } }
       }
     });
-    if (!grn) {
-      const inv = await prisma.invoices.findUnique({
-        where: { id },
-        include: {
-          suppliers: true,
-          items: { include: { item: true } }
-        }
-      });
-      if (inv && (inv.docOptions as any)?.actAsGoodReceipt === true) {
-        return res.json({
-          id: inv.id,
-          reference: inv.reference,
-          supplierId: inv.supplier_id,
-          supplier: inv.suppliers?.name || 'Unknown',
-          purchaseOrder: '—',
-          receivedDate: formatDate(inv.created_at || new Date()),
-          description: inv.description || '',
-          status: 'Received',
-          inventoryLocation: (inv.docOptions as any)?.inventoryLocation || 'Main Warehouse',
-          isPurchaseInvoice: true,
-          items: inv.items.map(item => ({
-            id: item.id,
-            goodsReceivedNoteId: inv.id,
-            itemId: item.itemId,
-            description: item.description,
-            qty: item.qty,
-            item: item.item
-          }))
-        });
-      }
-      return res.status(404).json({ error: 'GRN not found' });
-    }
+    if (!grn) return res.status(404).json({ error: 'GRN not found' });
     res.json({
       ...grn,
       supplier: grn.supplier?.name || 'Unknown',
@@ -5327,7 +5263,7 @@ app.get('/api/goods-received-notes/:id', async (req, res) => {
 });
 
 app.post('/api/goods-received-notes', async (req, res) => {
-  const { supplierId, reference, items, description, inventoryLocation, receivedDate, purchaseOrderId, status } = req.body;
+  const { supplierId, reference, items, description, inventoryLocation, receivedDate, purchaseOrderId, purchaseInvoiceId, status } = req.body;
   try {
     const result = await prisma.$transaction(async (tx) => {
       const grn = await tx.goodsReceivedNote.create({
@@ -5337,7 +5273,8 @@ app.post('/api/goods-received-notes', async (req, res) => {
           description,
           inventoryLocation,
           receivedDate: receivedDate ? parseDate(receivedDate) : undefined,
-          purchaseOrderId,
+          purchaseOrderId: purchaseOrderId || null,
+          purchaseInvoiceId: purchaseInvoiceId || null,
           status: status || 'Draft',
           items: {
             create: (items || []).map((item: any) => ({
@@ -5358,18 +5295,7 @@ app.post('/api/goods-received-notes', async (req, res) => {
         }
       }
 
-      if (purchaseOrderId) {
-        /*
-        await tx.shipment.updateMany({
-          where: { purchaseOrderId },
-          data: { status: 'Received' }
-        });
-        */
-        await tx.purchaseOrder.update({
-          where: { id: purchaseOrderId },
-          data: { status: 'Received' }
-        });
-      }
+      await refreshPurchaseOrderStatus(tx, purchaseOrderId);
 
       return grn;
     });
@@ -5392,7 +5318,12 @@ app.patch('/api/goods-received-notes/:id/approve', async (req, res) => {
       });
 
       if (!grn) throw new Error('GRN not found');
-      if (grn.status === 'Approved' || grn.status === 'Received') throw new Error('GRN is already approved');
+      if (grn.status === 'Approved' || grn.status === 'Received') return grn;
+
+      const claimed = await tx.goodsReceivedNote.updateMany({
+        where: { id, status: grn.status }, data: { status: 'Approved' }
+      });
+      if (claimed.count !== 1) throw new Error('GRN changed during approval; reload and try again');
 
       const updatedGrn = await tx.goodsReceivedNote.update({
         where: { id },
@@ -5406,13 +5337,7 @@ app.patch('/api/goods-received-notes/:id/approve', async (req, res) => {
         }
       }
 
-      if (updatedGrn.purchaseOrderId) {
-        // Only update PO, do not auto-complete all shipments as there may be multiple containers
-        await tx.purchaseOrder.update({
-          where: { id: updatedGrn.purchaseOrderId },
-          data: { status: 'Received' }
-        });
-      }
+      await refreshPurchaseOrderStatus(tx, updatedGrn.purchaseOrderId);
 
       return updatedGrn;
     });
@@ -5427,7 +5352,7 @@ app.patch('/api/goods-received-notes/:id/approve', async (req, res) => {
 app.put('/api/goods-received-notes/:id', async (req, res) => {
   const { id } = req.params;
   console.log(`>>> [GRN PUT] UPDATING ID: ${id}`);
-  const { supplierId, reference, items, description, inventoryLocation, receivedDate, purchaseOrderId, status } = req.body;
+  const { supplierId, reference, items, description, inventoryLocation, receivedDate, purchaseOrderId, purchaseInvoiceId, status } = req.body;
   try {
     const result = await prisma.$transaction(async (tx) => {
       let grn = await tx.goodsReceivedNote.findUnique({
@@ -5456,7 +5381,8 @@ app.put('/api/goods-received-notes/:id', async (req, res) => {
             description,
             inventoryLocation,
             receivedDate: receivedDate ? parseDate(receivedDate) : undefined,
-            purchaseOrderId,
+            purchaseOrderId: purchaseOrderId || null,
+            purchaseInvoiceId: purchaseInvoiceId || null,
             status: status || 'Draft',
             items: {
               deleteMany: {},
@@ -5478,72 +5404,12 @@ app.put('/api/goods-received-notes/:id', async (req, res) => {
           }
         }
 
-        if (purchaseOrderId) {
-          /*
-          await tx.shipment.updateMany({
-            where: { purchaseOrderId },
-            data: { status: 'Received' }
-          });
-          */
-          await tx.purchaseOrder.update({
-            where: { id: purchaseOrderId },
-            data: { status: 'Received' }
-          });
-        }
+        await refreshPurchaseOrderStatus(tx, purchaseOrderId);
+        if (grn.purchaseOrderId !== purchaseOrderId) await refreshPurchaseOrderStatus(tx, grn.purchaseOrderId);
 
         return updatedGrn;
-      } else {
-        const inv = await tx.invoices.findUnique({
-          where: { id },
-          include: { items: true }
-        });
-        if (inv && (inv.docOptions as any)?.actAsGoodReceipt === true) {
-          for (const item of inv.items) {
-            if (item.itemId) {
-              await tx.item.update({
-                where: { id: item.itemId },
-                data: { qtyOnHand: { decrement: Number(item.qty) } }
-              });
-            }
-          }
-          await tx.stockLedger.deleteMany({ where: { sourceDocumentId: id } });
-
-          const existingOptions = (inv.docOptions as any) || {};
-          const updatedOptions = {
-            ...existingOptions,
-            inventoryLocation: inventoryLocation || 'Main Warehouse'
-          };
-          const updatedInv = await tx.invoices.update({
-            where: { id },
-            data: {
-              supplier_id: supplierId,
-              reference,
-              description,
-              docOptions: updatedOptions,
-              items: {
-                deleteMany: {},
-                create: (items || []).map((item: any) => ({
-                  itemId: item.itemId,
-                  description: item.description,
-                  qty: Number(item.qty),
-                  unitPrice: item.unitPrice || 0,
-                  totalAmount: item.totalAmount || 0
-                }))
-              }
-            },
-            include: { items: true }
-          });
-
-          for (const item of updatedInv.items) {
-            if (item.itemId) {
-              await adjustItemInventory(item.itemId, Number(item.qty), 'GRN', updatedInv.id, inventoryLocation, tx);
-            }
-          }
-
-          return updatedInv;
-        }
       }
-      throw new Error('GRN or associated invoice not found');
+      throw new Error('GRN not found');
     });
 
     res.json(result);
@@ -5682,7 +5548,7 @@ app.post('/api/payments', async (req, res) => {
     const newPayment = await prisma.$transaction(async (tx) => {
       const payment = await tx.payment.create({
         data: {
-          reference,
+          reference: reference || await generateNextReference('payment', tx),
           date: date ? new Date(date) : undefined,
           paidToContact,
           paidFromAccount,
@@ -5863,6 +5729,25 @@ app.delete('/api/inter-account-transfers/:id', async (req, res) => {
   }
 });
 
+async function validateJournalParties(db: any, lines: any[]) {
+  if (lines.length < 2) throw Object.assign(new Error('A journal requires at least two lines'), { statusCode: 400 });
+  for (const line of lines) {
+    const account = await db.chartOfAccount.findUnique({ where: { id: line.accountId } });
+    if (!account) throw Object.assign(new Error('Journal account not found'), { statusCode: 400 });
+    if (![Number(line.debit || 0), Number(line.credit || 0), Number(line.exchangeRate || 1)].every(Number.isFinite) || Number(line.debit || 0) < 0 || Number(line.credit || 0) < 0 || (Number(line.debit) > 0 && Number(line.credit) > 0) || Number(line.exchangeRate || 1) <= 0) {
+      throw Object.assign(new Error('Use nonnegative amounts on one side of each line and a positive exchange rate'), { statusCode: 400 });
+    }
+    const ar = /accounts? receivable|trade receivable/i.test(account.name) || ['AR', '1100'].includes(account.code);
+    const ap = /accounts? payable|trade payable/i.test(account.name) || ['AP', '2100'].includes(account.code);
+    if (ar || ap) {
+      const party = ar
+        ? line.customerId && await db.customer.findUnique({ where: { id: line.customerId } })
+        : line.supplierId && await db.suppliers.findUnique({ where: { id: line.supplierId } });
+      if (!party || currencyCode(party.currency) !== currencyCode(line.currency)) throw Object.assign(new Error(`Select a ${ar ? 'customer' : 'supplier'} and use its currency on the control account line`), { statusCode: 400 });
+    } else if (line.customerId || line.supplierId) throw Object.assign(new Error('Party selection is only available on AR and AP lines'), { statusCode: 400 });
+  }
+}
+
 // Journal Entries
 app.get('/api/journal-entries', async (req, res) => {
   try {
@@ -5906,6 +5791,7 @@ app.post('/api/journal-entries', async (req, res) => {
     const curr = currency || 'ZMW';
     const rate = Number(exchangeRate) || 1;
 
+    await validateJournalParties(prisma, lines || []);
     let totalDebit = 0;
     let totalCredit = 0;
     const parsedLines = (lines || []).map((l: any) => {
@@ -5922,6 +5808,8 @@ app.post('/api/journal-entries', async (req, res) => {
       return {
         accountId: l.accountId,
         description: l.description || '',
+        customerId: l.customerId || null,
+        supplierId: l.supplierId || null,
         debit: baseDebit,
         credit: baseCredit,
         foreignDebit,
@@ -5973,6 +5861,7 @@ app.put('/api/journal-entries/:id', async (req, res) => {
     const curr = currency || 'ZMW';
     const rate = Number(exchangeRate) || 1;
 
+    await validateJournalParties(prisma, lines || []);
     let totalDebit = 0;
     let totalCredit = 0;
     const parsedLines = (lines || []).map((l: any) => {
@@ -5989,6 +5878,8 @@ app.put('/api/journal-entries/:id', async (req, res) => {
       return {
         accountId: l.accountId,
         description: l.description || '',
+        customerId: l.customerId || null,
+        supplierId: l.supplierId || null,
         debit: baseDebit,
         credit: baseCredit,
         foreignDebit,
@@ -6212,7 +6103,7 @@ app.post('/api/expense-claims', async (req, res) => {
       const claim = await tx.expenseClaim.create({
         data: {
           date: new Date(date),
-          reference: reference || 'EXP-' + Date.now(),
+          reference: reference || await generateNextReference('expense-claim', tx),
           payerId,
           payee,
           currency,
@@ -6577,6 +6468,8 @@ app.get('/api/reports/unrealized-fx', async (_req, res) => {
 registerPhase5Routes(app, prisma);
 registerPayrollRoutes(app, prisma);
 registerMilReportRoutes(app, prisma);
+registerPostingReports(app, prisma);
+registerPostingSettings(app, prisma);
 
 app.use((req: any, res: any) => {
   console.log(`[404] ${req.method} ${req.url}`);
@@ -6587,17 +6480,17 @@ app.use((req: any, res: any) => {
   });
 });
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`🚀 ERP Backend running at http://localhost:${PORT}`);
     ensureAllocationTables(prisma)
       .then(() => ensureMultiCurrencyColumns(prisma))
       .then(() => ensureHrTables(prisma))
       .then(() => ensurePayrollTables(prisma))
       .then(() => ensurePhase5Tables(prisma))
+      .then(() => {
+        app.listen(PORT, () => console.log(`🚀 ERP Backend running at http://localhost:${PORT}`));
+      })
       .then(() => backfillUnpostedDocuments(prisma))
       .then((result) => console.log('[ledger] backfill complete', JSON.stringify(result)))
-      .catch((err) => console.error('[ledger] backfill failed', err));
-  });
+      .catch((err) => { console.error('[startup] initialization failed', err); process.exitCode = 1; });
 }
 export default app;
 

@@ -73,7 +73,7 @@ function noteKey(itemId: string, refId = '', branch = '') {
 async function stockPositions(db: any) {
   const [items, ledger, grns, history] = await Promise.all([
     db.item.findMany(),
-    db.stockLedger.findMany({ include: { location: true, item: true } }),
+    db.stockLedger.findMany({ where: { dimension: { not: 'owned' } }, include: { location: true, item: true } }),
     db.goodsReceivedNoteItem.findMany({ include: { goodsReceivedNote: { include: { supplier: true } }, item: true } }),
     db.procurementPriceHistory.findMany({ include: { supplier: true }, orderBy: { purchaseDate: 'desc' } }),
   ]);
@@ -546,7 +546,7 @@ export function registerMilReportRoutes(app: Express, prisma: any) {
         prisma.payment.findMany(),
         prisma.invoices.findMany({ include: { suppliers: true, items: true } }),
         prisma.inventoryTransfer.findMany({ include: { items: true } }),
-        prisma.stockLedger.findMany({ include: { location: true, item: true } }),
+        prisma.stockLedger.findMany({ where: { dimension: { not: 'owned' } }, include: { location: true, item: true } }),
         prisma.expenseClaim.findMany({ include: { payer: true, items: true } }),
         prisma.chartOfAccount.findMany({ where: { isPaymentAccount: true } }),
         prisma.ledgerEntry.findMany({ where: { transactionDate: { lte: new Date(date) } }, include: { account: true } }),

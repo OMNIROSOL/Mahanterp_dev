@@ -11,7 +11,7 @@ async function main() {
   const items = await prisma.item.findMany();
   for (const item of items) {
     const ledgers = await prisma.stockLedger.aggregate({
-      where: { itemId: item.id },
+      where: { itemId: item.id, dimension: { not: 'owned' } },
       _sum: { qtyChange: true }
     });
     const realQty = Number(ledgers._sum.qtyChange || 0);

@@ -3,7 +3,8 @@ import path from 'path';
 import express from 'express';
 import multer from 'multer';
 import exceljs from 'exceljs';
-import { currencyCode } from './currency';
+import { currencyCode, resolveRateAtDate } from './currency';
+import { generateNextReference } from './documentReferences';
 import { postPayment, postReceipt, postJournal } from './ledger';
 
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -509,94 +510,40 @@ export function registerPhase5Routes(app: express.Express, prisma: any) {
   app.post('/api/bank-statement-lines/:id/create', async (req, res) => {
     try {
       await ensurePhase5Tables(prisma);
-      const rows = await prisma.$queryRawUnsafe(
-        `SELECT l.id, l.line_date AS date, l.description, l.amount, l.reference, l.status,
-                s.account_name AS "accountName"
-         FROM finance.bank_statement_lines l
-         JOIN finance.bank_statements s ON s.id = l.statement_id
-         WHERE l.id = $1::uuid`,
-        req.params.id
-      );
-      const line = rows[0];
-      if (!line) return res.status(404).json({ error: 'Statement line not found' });
-      if (line.status === 'reconciled') return res.status(400).json({ error: 'Line is already reconciled' });
-      const amt = Math.abs(Number(line.amount) || 0);
-      if (amt <= 0) return res.status(400).json({ error: 'Amount must be greater than 0' });
-      const isOutflow = Number(line.amount) < 0;
-      const contact = String(req.body.contact || line.description || 'Bank statement').slice(0, 120);
-      if (isOutflow) {
-        const isCharge = req.body.account?.toLowerCase().includes('charge') || 
-                         /charge|fee|comm|tariff|duty|vat|sms|maint/i.test(line.description || '');
-        const targetAccount = req.body.account || (isCharge ? 'Bank Charges' : undefined);
-        const payment = await prisma.payment.create({
-          data: {
-            reference: `PAY-REC-${Date.now()}`,
-            date: new Date(line.date),
-            paidToContact: contact,
-            paidFromAccount: line.accountName,
-            amount: amt,
-            currency: 'ZMW',
-            description: line.description || 'Created from bank statement',
-            status: 'Completed',
-            items: targetAccount ? [
-              {
-                item: '',
-                account: targetAccount,
-                description: line.description || 'Bank charge',
-                amount: amt,
-                total: amt
-              }
-            ] : undefined
-          },
-        });
-        try { await postPayment(prisma, payment); } catch (err) { console.error('[bank create payment]', err); }
-        await prisma.$executeRawUnsafe(
-          `UPDATE finance.bank_statement_lines
-           SET status = 'matched', matched_type = 'payment', matched_id = $2::uuid, matched_reference = $3
-           WHERE id = $1::uuid`,
-          req.params.id,
-          payment.id,
-          payment.reference
-        );
-        return res.json({ type: 'payment', document: payment });
-      }
-      const isInterest = req.body.account?.toLowerCase().includes('interest') ||
-                         /interest|yield/i.test(line.description || '');
-      const targetIncomeAccount = req.body.account || (isInterest ? 'Interest Income' : undefined);
-      const receipt = await prisma.receipt.create({
-        data: {
-          reference: `RCP-REC-${Date.now()}`,
-          date: new Date(line.date),
-          paidByContact: contact,
-          receivedInAccount: line.accountName,
-          amount: amt,
-          currency: 'ZMW',
-          description: line.description || 'Created from bank statement',
-          status: 'Completed',
-          items: targetIncomeAccount ? [
-            {
-              item: '',
-              account: targetIncomeAccount,
-              description: line.description || 'Bank credit',
-              amount: amt,
-              total: amt
-            }
-          ] : undefined
-        },
+      const result = await prisma.$transaction(async (tx: any) => {
+        const rows = await tx.$queryRawUnsafe(`SELECT l.*, s.account_name AS "accountName" FROM finance.bank_statement_lines l JOIN finance.bank_statements s ON s.id = l.statement_id WHERE l.id = $1::uuid FOR UPDATE OF l`, req.params.id);
+        const line = rows[0];
+        if (!line) throw new Error('Statement line not found');
+        if (line.matched_id || ['matched', 'reconciled'].includes(line.status)) throw new Error('Statement line is already matched');
+        const amount = Math.abs(Number(line.amount));
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero');
+        const bank = await tx.chartOfAccount.findFirst({ where: { name: line.accountName, isPaymentAccount: true } });
+        if (!bank) throw new Error('Statement bank account not found');
+        const outflow = Number(line.amount) < 0;
+        const ruleType = outflow ? 'Payment' : 'Receipt';
+        const rules = await tx.$queryRawUnsafe(`SELECT pattern, account_name AS "accountName" FROM finance.bank_rules WHERE target_type = $1 ORDER BY created_at, id`, ruleType);
+        const rule = rules.find((r: any) => String(line.description || '').toLowerCase().includes(String(r.pattern).toLowerCase()));
+        const targetName = req.body.account || rule?.accountName;
+        if (!targetName) throw new Error('Choose a posting account or configure a matching bank rule');
+        const target = await tx.chartOfAccount.findFirst({ where: { name: targetName, inactive: false } });
+        if (!target || target.id === bank.id) throw new Error('Choose a valid contra account');
+        const currency = currencyCode(bank.currency);
+        const exchangeRate = await resolveRateAtDate(tx, line.line_date, currency);
+        const reference = await generateNextReference(outflow ? 'payment' : 'receipt', tx);
+        const common = { reference, date: new Date(line.line_date), amount, currency, exchangeRate,
+          description: line.description || 'Created from bank statement', status: 'Completed',
+          items: [{ account: target.name, description: line.description || '', amount, total: amount }] };
+        const contact = String(req.body.contact || line.description || 'Bank statement').slice(0, 120);
+        const document = outflow
+          ? await tx.payment.create({ data: { ...common, paidToContact: contact, paidFromAccount: bank.name } })
+          : await tx.receipt.create({ data: { ...common, paidByContact: contact, receivedInAccount: bank.name } });
+        if (outflow) await postPayment(tx, document, []); else await postReceipt(tx, document, []);
+        const type = outflow ? 'payment' : 'receipt';
+        await tx.$executeRawUnsafe(`UPDATE finance.bank_statement_lines SET status = 'matched', matched_type = $2, matched_id = $3::uuid, matched_reference = $4 WHERE id = $1::uuid`, line.id, type, document.id, document.reference);
+        return { type, document };
       });
-      try { await postReceipt(prisma, receipt); } catch (err) { console.error('[bank create receipt]', err); }
-      await prisma.$executeRawUnsafe(
-        `UPDATE finance.bank_statement_lines
-         SET status = 'matched', matched_type = 'receipt', matched_id = $2::uuid, matched_reference = $3
-         WHERE id = $1::uuid`,
-        req.params.id,
-        receipt.id,
-        receipt.reference
-      );
-      res.json({ type: 'receipt', document: receipt });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
+      res.json(result);
+    } catch (err: any) { res.status(400).json({ error: err.message }); }
   });
 
   app.get('/api/import/types', (_req, res) => {
@@ -1265,7 +1212,7 @@ export function registerPhase5Routes(app: express.Express, prisma: any) {
     try {
       const items = await prisma.item.findMany({ orderBy: { itemCode: 'asc' } });
       const rows = items.map((it: any) => {
-        const qty = Number(it.qtyOnHand || 0);
+        const qty = Number(it.qtyOwned || 0);
         const cost = Number(it.purchasePrice || 0);
         const value = Math.round(qty * cost * 100) / 100;
         return {
@@ -1274,14 +1221,15 @@ export function registerPhase5Routes(app: express.Express, prisma: any) {
           name: it.itemName,
           category: it.category || 'General',
           unit: it.unitName || 'Pcs',
-          qtyOnHand: qty,
+          qtyOwned: qty,
+          qtyOnHand: Number(it.qtyOnHand || 0),
           unitCost: cost,
           totalValue: value,
         };
       });
 
       const totalValue = rows.reduce((s: number, r: any) => s + r.totalValue, 0);
-      const totalQty = rows.reduce((s: number, r: any) => s + r.qtyOnHand, 0);
+      const totalQty = rows.reduce((s: number, r: any) => s + r.qtyOwned, 0);
 
       res.json({
         rows,

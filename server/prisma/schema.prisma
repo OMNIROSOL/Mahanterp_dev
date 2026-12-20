@@ -46,10 +46,11 @@ model Item {
   valuationMethod            String?                     @default("FIFO") @map("valuation_method")
   isInactive                 Boolean?                    @default(false) @map("is_inactive")
   createdAt                  DateTime?                   @default(now()) @map("created_at") @db.Timestamptz(6)
-  purchasePrice              Decimal?                    @default(0) @map("purchase_price") @db.Decimal(15, 2)
+  purchasePrice              Decimal?                    @default(0) @map("purchase_price") @db.Decimal(18, 6)
   sellingPrice               Decimal?                    @default(0) @map("selling_price") @db.Decimal(15, 2)
   marginPercentage           Decimal?                    @default(0) @map("margin_percentage") @db.Decimal(5, 2)
   qtyOnHand                  Decimal?                    @default(0) @map("qty_on_hand") @db.Decimal(15, 2)
+  qtyOwned                   Decimal                     @default(0) @map("qty_owned") @db.Decimal(15, 4)
   imageUrl                   String?                     @map("image_url")
   category                   String?                     @map("category")
   stockLedger                StockLedger[]
@@ -269,6 +270,8 @@ model InterAccountTransfer {
   currency          String?   @default("ZMW")
   exchangeRate      Decimal?  @default(1) @map("exchange_rate") @db.Decimal(15, 6)
   status            String?   @default("Completed")
+  cleared           Boolean?  @default(false)
+  clearedDate       DateTime? @map("cleared_date") @db.Date
   createdAt         DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("inter_account_transfers")
@@ -291,6 +294,8 @@ model StockLedger {
   itemId           String    @map("item_id") @db.Uuid
   locationId       String    @map("location_id") @db.Uuid
   qtyChange        Decimal   @map("qty_change") @db.Decimal(12, 4)
+  dimension        String    @default("physical")
+  unitCostBase     Decimal?  @map("unit_cost_base") @db.Decimal(18, 6)
   transactionType  String    @map("transaction_type")
   sourceDocumentId String?   @map("source_document_id") @db.Uuid
   createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -355,6 +360,7 @@ model ChartOfAccount {
   isPaymentAccount  Boolean?           @default(false) @map("is_payment_account")
   inactive          Boolean?           @default(false)
   currency          String?            @default("ZMW")
+  bankDetails       Json?              @map("bank_details")
   ledgerEntries     LedgerEntry[]
   expenseClaimLines ExpenseClaimLine[]
   journalEntryLines JournalEntryLine[]
@@ -375,6 +381,8 @@ model LedgerEntry {
   foreignCredit      Decimal?       @default(0) @map("foreign_credit") @db.Decimal(15, 2)
   transactionType    String?        @map("transaction_type")
   source_document_id String?        @db.Uuid
+  customerId         String?        @map("customer_id") @db.Uuid
+  supplierId         String?        @map("supplier_id") @db.Uuid
   account            ChartOfAccount @relation(fields: [accountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([accountId], map: "idx_ledger_account")
@@ -403,6 +411,8 @@ model JournalEntryLine {
   journalId     String         @map("journal_id") @db.Uuid
   accountId     String         @map("account_id") @db.Uuid
   description   String?
+  customerId    String?        @map("customer_id") @db.Uuid
+  supplierId    String?        @map("supplier_id") @db.Uuid
   debit         Decimal?       @default(0) @db.Decimal(15, 2)
   credit        Decimal?       @default(0) @db.Decimal(15, 2)
   foreignDebit  Decimal?       @default(0) @map("foreign_debit") @db.Decimal(15, 2)
@@ -717,6 +727,7 @@ model GoodsReceivedNote {
   receivedDate      DateTime                @default(dbgenerated("CURRENT_DATE")) @map("received_date") @db.Date
   supplierId        String                  @map("supplier_id") @db.Uuid
   purchaseOrderId   String?                 @map("purchase_order_id") @db.Uuid
+  purchaseInvoiceId String?                 @map("purchase_invoice_id") @db.Uuid
   description       String?
   status            String?                 @default("Received")
   inventoryLocation String?                 @map("inventory_location")
@@ -796,7 +807,7 @@ model InventoryUnitCost {
   itemId          String    @map("item_id") @db.Uuid
   itemName        String    @map("item_name")
   date            DateTime  @default(dbgenerated("CURRENT_DATE")) @db.Date
-  unitCost        Decimal   @map("unit_cost") @db.Decimal(15, 2)
+  unitCost        Decimal   @map("unit_cost") @db.Decimal(18, 6)
   marginPercent   Decimal?  @map("margin_percent") @db.Decimal(5, 2)
   minSellingPrice Decimal   @map("min_selling_price") @db.Decimal(15, 2)
   category        String?   @map("category")

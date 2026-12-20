@@ -86,10 +86,23 @@ export async function listPaymentAllocations(db: any, paymentId?: string) {
   );
 }
 
+export async function purchaseDebitCredits(db: any): Promise<Record<string, number>> {
+  const notes = await db.debitNote.findMany({ where: { status: { not: 'Draft' } } });
+  const credits: Record<string, number> = {};
+  for (const note of notes) {
+    if (['Cancelled', 'Void'].includes(note.status)) continue;
+    const id = note.docOptions?.purchaseInvoiceId;
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) credits[id] = round2((credits[id] || 0) + Number(note.amount || 0));
+  }
+  return credits;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type JournalLine = {
   accountId: string;
+  customerId?: string | null;
+  supplierId?: string | null;
   debit?: number;
   credit?: number;
   foreignDebit?: number;
@@ -178,10 +191,28 @@ export function signedBalance(accountType: string, debit: number, credit: number
   return round2(credit - debit);
 }
 
+async function partyJournalPositions(db: any, field: 'customerId' | 'supplierId') {
+  const entries = await db.ledgerEntry.findMany({ where: { [field]: { not: null }, transactionType: { startsWith: 'Journal Entry' } } });
+  const positions: Record<string, { foreign: number; base: number }> = {};
+  for (const entry of entries) {
+    const id = entry[field];
+    const sign = field === 'customerId' ? 1 : -1;
+    const foreign = currencyCode(entry.currency) === BASE_CURRENCY
+      ? Number(entry.debit || 0) - Number(entry.credit || 0)
+      : Number(entry.foreignDebit || 0) - Number(entry.foreignCredit || 0);
+    const current = positions[id] || { foreign: 0, base: 0 };
+    current.foreign = round2(current.foreign + foreign * sign);
+    current.base = round2(current.base + (Number(entry.debit || 0) - Number(entry.credit || 0)) * sign);
+    positions[id] = current;
+  }
+  return positions;
+}
+
 export async function customersMoneyPositions(db: any, customers: { id: string; name: string }[]) {
   await ensureAllocationTables(db);
+  const journals = await partyJournalPositions(db, 'customerId');
   const [invoices, receipts, allocRows] = await Promise.all([
-    db.invoice.findMany({ select: { customerId: true, balanceDue: true, grandTotal: true, currency: true, exchangeRate: true, docOptions: true } }),
+    db.invoice.findMany({ where: { status: { notIn: ['Draft', 'Cancelled', 'Void'] } }, select: { customerId: true, balanceDue: true, grandTotal: true, currency: true, exchangeRate: true, docOptions: true } }),
     db.receipt.findMany({ select: { id: true, paidByContact: true, amount: true, currency: true, exchangeRate: true } }),
     db.$queryRawUnsafe(`SELECT receipt_id AS "receiptId", amount FROM sales.receipt_allocations`).catch(() => []),
   ]);
@@ -203,8 +234,8 @@ export async function customersMoneyPositions(db: any, customers: { id: string; 
 
   const byId: Record<string, { debit: number; debitBase: number; advance: number; advanceBase: number; balance: number; balanceBase: number }> = {};
   for (const customer of customers) {
-    const debit = debitByCustomer[customer.id] || 0;
-    const debitBase = debitBaseByCustomer[customer.id] || 0;
+    const debit = (debitByCustomer[customer.id] || 0) + (journals[customer.id]?.foreign || 0);
+    const debitBase = (debitBaseByCustomer[customer.id] || 0) + (journals[customer.id]?.base || 0);
     const theirs = (receipts || []).filter((r: any) => r.paidByContact === customer.name);
     const received = theirs.reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0);
     const allocated = theirs.reduce((sum: number, r: any) => sum + (allocatedByReceipt[r.id] || 0), 0);
@@ -233,8 +264,10 @@ export async function customerMoneyPosition(db: any, customer: { id: string; nam
 
 export async function suppliersMoneyPositions(db: any, suppliers: { id: string; name: string }[]) {
   await ensureAllocationTables(db);
+  const debitCredits = await purchaseDebitCredits(db);
+  const journals = await partyJournalPositions(db, 'supplierId');
   const [invoices, payments, allocByInvoice, allocByPayment] = await Promise.all([
-    db.invoices.findMany({ select: { id: true, supplier_id: true, grand_total: true, currency: true, exchangeRate: true, docOptions: true } }),
+    db.invoices.findMany({ where: { status: { notIn: ['Draft', 'Cancelled', 'Void'] } }, select: { id: true, supplier_id: true, grand_total: true, currency: true, exchangeRate: true, docOptions: true } }),
     db.payment.findMany({ select: { id: true, paidToContact: true, amount: true, currency: true, exchangeRate: true } }),
     db.$queryRawUnsafe(
       `SELECT invoice_id AS "invoiceId", COALESCE(SUM(amount), 0) AS amount
@@ -258,7 +291,7 @@ export async function suppliersMoneyPositions(db: any, suppliers: { id: string; 
   const debitBySupplier: Record<string, number> = {};
   const debitBaseBySupplier: Record<string, number> = {};
   for (const invoice of invoices || []) {
-    const due = Math.max(0, Number(invoice.grand_total || 0) - (paidByInvoice[invoice.id] || 0));
+    const due = Math.max(0, Number(invoice.grand_total || 0) - (paidByInvoice[invoice.id] || 0) - (debitCredits[invoice.id] || 0));
     const { rate } = documentFx(invoice);
     debitBySupplier[invoice.supplier_id] = round2((debitBySupplier[invoice.supplier_id] || 0) + due);
     debitBaseBySupplier[invoice.supplier_id] = round2((debitBaseBySupplier[invoice.supplier_id] || 0) + due * rate);
@@ -266,8 +299,8 @@ export async function suppliersMoneyPositions(db: any, suppliers: { id: string; 
 
   const byId: Record<string, { debit: number; debitBase: number; advance: number; advanceBase: number; balance: number; balanceBase: number }> = {};
   for (const supplier of suppliers) {
-    const debit = debitBySupplier[supplier.id] || 0;
-    const debitBase = debitBaseBySupplier[supplier.id] || 0;
+    const debit = (debitBySupplier[supplier.id] || 0) + (journals[supplier.id]?.foreign || 0);
+    const debitBase = (debitBaseBySupplier[supplier.id] || 0) + (journals[supplier.id]?.base || 0);
     const theirs = (payments || []).filter((p: any) => p.paidToContact === supplier.name);
     const paidOut = theirs.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
     const allocated = theirs.reduce((sum: number, p: any) => sum + (allocatedByPayment[p.id] || 0), 0);
@@ -371,6 +404,8 @@ export async function postJournal(
   const lines = (opts.lines || [])
     .map((l) => ({
       accountId: l.accountId,
+      customerId: l.customerId || null,
+      supplierId: l.supplierId || null,
       debit: round2(l.debit || 0),
       credit: round2(l.credit || 0),
       foreignDebit: round2(l.foreignDebit || 0),
@@ -398,6 +433,8 @@ export async function postJournal(
   await db.ledgerEntry.createMany({
     data: lines.map((l) => ({
       accountId: l.accountId,
+      customerId: l.customerId,
+      supplierId: l.supplierId,
       transactionDate: opts.date || new Date(),
       debit: l.debit,
       credit: l.credit,
@@ -435,10 +472,19 @@ export async function syncPurchaseInvoiceStock(db: any, invoiceId: string, items
     });
     for (const leg of existingLedgers) {
       if (leg.itemId && Number(leg.qtyChange) !== 0) {
+        const current = await db.item.findUnique({ where: { id: leg.itemId } });
+        const remaining = Number(current.qtyOwned || 0) - Number(leg.qtyChange);
+        const remainingValue = Number(current.qtyOwned || 0) * Number(current.purchasePrice || 0)
+          - Number(leg.qtyChange) * Number(leg.unitCostBase ?? current.purchasePrice ?? 0);
+        if (remaining > 0 && remainingValue < -0.05) throw new Error('Invoice correction requires inventory cost reconciliation');
         await db.item.update({
           where: { id: leg.itemId },
-          data: { qtyOnHand: { decrement: Number(leg.qtyChange) } }
-        }).catch(() => null);
+          data: { qtyOwned: { decrement: Number(leg.qtyChange) }, purchasePrice: remaining > 0 ? Math.round(remainingValue / remaining * 1e6) / 1e6 : 0 }
+        });
+        await db.inventoryUnitCost.create({ data: {
+          itemId: leg.itemId, itemName: current.itemName, unitCost: remaining > 0 ? Math.round(remainingValue / remaining * 1e6) / 1e6 : 0,
+          minSellingPrice: Number(current.sellingPrice || 0), division: 'WAREHOUSE', date: new Date()
+        } });
       }
     }
     await db.stockLedger.deleteMany({
@@ -447,7 +493,7 @@ export async function syncPurchaseInvoiceStock(db: any, invoiceId: string, items
 
     if (!isDelete && items && items.length) {
       let totalLandedCost = 0;
-      const inv = await db.invoices.findUnique({ where: { id: invoiceId } }).catch(() => null);
+      const inv = await db.invoices.findUnique({ where: { id: invoiceId } });
       if (inv && inv.docOptions) {
         const opts = (typeof inv.docOptions === 'string' ? JSON.parse(inv.docOptions) : inv.docOptions) as any;
         const ic = opts.importCosts || {};
@@ -477,17 +523,20 @@ export async function syncPurchaseInvoiceStock(db: any, invoiceId: string, items
           allocatedLandedCost = round2((itemSubtotal / totalInvoiceItemsValue) * totalLandedCost);
         }
         const unitLandedCost = qty > 0 ? (allocatedLandedCost / qty) : 0;
-        const unitCostBase = round2((unitPrice * (rate || 1)) + unitLandedCost);
+        const taxCode = String(item.taxCode || '').toLowerCase();
+        const hasVat = taxCode.includes('16') || taxCode.includes('vat');
+        const lineNet = inv?.docOptions?.amountsAreTaxInclusive && hasVat ? lineAmount(item) / 1.16 : lineAmount(item);
+        const unitCostBase = Math.round(((lineNet / qty) * (rate || 1) + unitLandedCost) * 1e6) / 1e6;
         const invItem = await db.item.findUnique({ where: { id: item.itemId } });
-        const prevQty = Math.max(0, Number(invItem?.qtyOnHand || 0));
+        const prevQty = Math.max(0, Number(invItem?.qtyOwned || 0));
         const prevCost = Number(invItem?.purchasePrice || 0);
         const newQty = prevQty + qty;
-        const newAvgCost = newQty > 0 ? round2(((prevQty * prevCost) + (qty * unitCostBase)) / newQty) : unitCostBase;
+        const newAvgCost = newQty > 0 ? Math.round(((prevQty * prevCost) + (qty * unitCostBase)) / newQty * 1e6) / 1e6 : unitCostBase;
 
         await db.item.update({
           where: { id: item.itemId },
           data: {
-            qtyOnHand: { increment: qty },
+            qtyOwned: { increment: qty },
             purchasePrice: newAvgCost > 0 ? newAvgCost : undefined
           }
         });
@@ -502,11 +551,12 @@ export async function syncPurchaseInvoiceStock(db: any, invoiceId: string, items
               division: invItem?.category || 'General',
               date: new Date()
             }
-          }).catch(() => null);
+          });
         }
 
-        const defaultLoc = await db.location.findFirst().catch(() => null);
-        const locationId = defaultLoc?.id || '47f9e354-a859-425e-9b2a-235d52805925';
+        const defaultLoc = await db.location.findFirst({ where: { name: 'Main Warehouse' } });
+        if (!defaultLoc) throw new Error('Main Warehouse is not configured');
+        const locationId = defaultLoc.id;
 
         await db.stockLedger.create({
           data: {
@@ -514,13 +564,15 @@ export async function syncPurchaseInvoiceStock(db: any, invoiceId: string, items
             locationId,
             qtyChange: qty,
             transactionType: 'Purchase Invoice',
+            dimension: 'owned',
+            unitCostBase,
             sourceDocumentId: invoiceId
           }
-        }).catch(() => null);
+        });
       }
     }
   } catch (err) {
-    console.error('[syncPurchaseInvoiceStock error]', err);
+    throw err;
   }
 }
 
@@ -533,8 +585,8 @@ export async function syncSalesInvoiceStock(db: any, invoiceId: string, items: a
       if (leg.itemId && Number(leg.qtyChange) !== 0) {
         await db.item.update({
           where: { id: leg.itemId },
-          data: { qtyOnHand: { increment: Math.abs(Number(leg.qtyChange)) } }
-        }).catch(() => null);
+          data: { qtyOwned: { increment: Math.abs(Number(leg.qtyChange)) } }
+        });
       }
     }
     await db.stockLedger.deleteMany({
@@ -548,11 +600,12 @@ export async function syncSalesInvoiceStock(db: any, invoiceId: string, items: a
         if (qty <= 0) continue;
         await db.item.update({
           where: { id: item.itemId },
-          data: { qtyOnHand: { decrement: qty } }
+          data: { qtyOwned: { decrement: qty } }
         });
 
-        const defaultLoc = await db.location.findFirst().catch(() => null);
-        const locationId = defaultLoc?.id || '47f9e354-a859-425e-9b2a-235d52805925';
+        const defaultLoc = await db.location.findFirst({ where: { name: 'Main Warehouse' } });
+        if (!defaultLoc) throw new Error('Main Warehouse is not configured');
+        const locationId = defaultLoc.id;
 
         await db.stockLedger.create({
           data: {
@@ -560,17 +613,23 @@ export async function syncSalesInvoiceStock(db: any, invoiceId: string, items: a
             locationId,
             qtyChange: -qty,
             transactionType: 'Sales Invoice',
+            dimension: 'owned',
             sourceDocumentId: invoiceId
           }
-        }).catch(() => null);
+        });
       }
     }
   } catch (err) {
-    console.error('[syncSalesInvoiceStock error]', err);
+    throw err;
   }
 }
 
 export async function postSalesInvoice(db: any, invoice: any) {
+  if (['Draft', 'Cancelled', 'Void'].includes(invoice.status)) {
+    await reverseJournal(db, invoice.id);
+    await syncSalesInvoiceStock(db, invoice.id, [], true);
+    return;
+  }
   const amount = round2(Number(invoice.grandTotal || invoice.grand_total || 0));
   if (amount <= 0) {
     await reverseJournal(db, invoice.id);
@@ -707,6 +766,11 @@ export async function postSalesInvoice(db: any, invoice: any) {
 }
 
 export async function postPurchaseInvoice(db: any, invoice: any) {
+  if (['Draft', 'Cancelled', 'Void'].includes(invoice.status)) {
+    await reverseJournal(db, invoice.id);
+    await syncPurchaseInvoiceStock(db, invoice.id, [], 1, true);
+    return;
+  }
   const { currency, rate } = documentFx(invoice);
   const items = invoice.items && invoice.items.length
     ? invoice.items
@@ -940,6 +1004,7 @@ export async function postReceipt(db: any, receipt: any, allocations?: { invoice
 }
 
 export async function reversePaymentAllocations(db: any, paymentId: string) {
+  const credits = await purchaseDebitCredits(db);
   const allocs = await listPaymentAllocations(db, paymentId);
   await db.$executeRawUnsafe(`DELETE FROM finance.payment_allocations WHERE payment_id = $1::uuid`, paymentId);
   for (const a of allocs) {
@@ -947,7 +1012,7 @@ export async function reversePaymentAllocations(db: any, paymentId: string) {
     if (!inv) continue;
     const paid = await sumPaymentAllocations(db, inv.id);
     const grand = round2(Number(inv.grand_total || 0));
-    const outstanding = Math.max(0, round2(grand - paid));
+    const outstanding = Math.max(0, round2(grand - paid - (credits[inv.id] || 0)));
     await db.invoices.update({
       where: { id: inv.id },
       data: { status: invoiceStatus(grand, outstanding) },
@@ -961,6 +1026,7 @@ export async function applyPaymentAllocations(
   allocations: { invoiceId: string; amount: number }[]
 ) {
   await ensureAllocationTables(db);
+  const credits = await purchaseDebitCredits(db);
   for (const a of allocations || []) {
     const amt = round2(Number(a.amount || 0));
     if (!a.invoiceId || amt <= 0) continue;
@@ -974,7 +1040,7 @@ export async function applyPaymentAllocations(
     if (!inv) continue;
     const paid = await sumPaymentAllocations(db, inv.id);
     const grand = round2(Number(inv.grand_total || 0));
-    const outstanding = Math.max(0, round2(grand - paid));
+    const outstanding = Math.max(0, round2(grand - paid - (credits[inv.id] || 0)));
     await db.invoices.update({
       where: { id: inv.id },
       data: { status: invoiceStatus(grand, outstanding) },
@@ -1002,12 +1068,13 @@ async function autoAllocatePurchaseInvoices(db: any, supplierName: string, amoun
     where: { supplier_id: supplier.id },
     orderBy: { created_at: 'asc' },
   });
+  const credits = await purchaseDebitCredits(db);
   let remaining = round2(amount);
   for (const inv of invoices) {
     if (remaining <= 0.01) break;
     const grand = round2(Number(inv.grand_total || 0));
     const paid = await sumPaymentAllocations(db, inv.id);
-    const due = Math.max(0, round2(grand - paid));
+    const due = Math.max(0, round2(grand - paid - (credits[inv.id] || 0)));
     if (due <= 0.01) continue;
     const apply = Math.min(due, remaining);
     allocations.push({ invoiceId: inv.id, amount: round2(apply) });
@@ -1253,56 +1320,88 @@ export async function postPayslip(db: any, slip: any) {
   return { grossPay: gross, deduction, netPay: net, contribution };
 }
 
+export async function refreshSalesInvoiceBalance(db: any, invoiceId: string) {
+  if (!invoiceId) return;
+  const invoice = await db.invoice.findUnique({ where: { id: invoiceId } });
+  if (!invoice) return;
+  const allocations = await listReceiptAllocations(db, undefined, invoiceId);
+  const notes = await db.creditNote.findMany({ where: { salesInvoiceId: invoiceId } });
+  const credited = notes.filter((n: any) => !['Draft', 'Cancelled', 'Void'].includes(n.status))
+    .reduce((sum: number, n: any) => sum + Number(n.grandTotal || 0), 0);
+  const paid = allocations.reduce((sum: number, n: any) => sum + Number(n.amount || 0), 0);
+  const due = Math.max(0, round2(Number(invoice.grandTotal || 0) - paid - credited));
+  await db.invoice.update({ where: { id: invoiceId }, data: { balanceDue: due, status: invoiceStatus(Number(invoice.grandTotal || 0), due) } });
+}
+
 export async function postCreditNote(db: any, note: any) {
-  const amount = round2(Number(note.grandTotal || note.amount || 0));
-  if (amount <= 0) {
+  const priorStock = await db.stockLedger.findMany({ where: { sourceDocumentId: note.id, transactionType: 'Credit Note' } });
+  for (const row of priorStock) {
+    await db.item.update({ where: { id: row.itemId }, data: {
+      qtyOwned: { decrement: Number(row.qtyChange) }, qtyOnHand: { decrement: Number(row.qtyChange) }
+    } });
+  }
+  await db.stockLedger.deleteMany({ where: { sourceDocumentId: note.id, transactionType: 'Credit Note' } });
+  const amount = round2(Number(note.grandTotal || 0));
+  if (['Draft', 'Cancelled', 'Void'].includes(note.status) || amount <= 0) {
     await reverseJournal(db, note.id);
+    await refreshSalesInvoiceBalance(db, note.salesInvoiceId);
     return;
   }
   const { currency, rate } = documentFx(note);
-  const ar = await getControlAccount(db, 'AR');
-  const sales = await getControlAccount(db, 'SALES');
-
-  // Link to sales invoice and reduce its balance
-  const invRef = note.sales_invoice_ref || note.salesInvoiceRef || note.docOptions?.salesInvoiceRef;
-  const invId = note.salesInvoiceId || note.sales_invoice_id || note.docOptions?.salesInvoiceId;
-  if (invId || invRef) {
-    const inv = invId
-      ? await db.invoice.findUnique({ where: { id: invId } }).catch(() => null)
-      : await db.invoice.findFirst({ where: { reference: invRef } }).catch(() => null);
-    if (inv) {
-      const curDue = Math.max(0, Number(inv.balanceDue ?? inv.grandTotal ?? 0));
-      const newDue = round2(Math.max(0, curDue - amount));
-      const newStatus = newDue <= 0.01 ? 'Paid' : 'Partial';
-      await db.invoice.update({
-        where: { id: inv.id },
-        data: { balanceDue: newDue, status: newStatus },
-      }).catch(() => null);
+  if (note.salesInvoiceId) {
+    const invoice = await db.invoice.findUnique({ where: { id: note.salesInvoiceId } });
+    if (!invoice || invoice.customerId !== note.customerId || currencyCode(invoice.currency) !== currency) {
+      throw new Error('Credit note must use the linked invoice customer and currency');
     }
   }
-
-  await postJournal(db, {
-    sourceDocumentId: note.id,
-    transactionType: `Credit Note ${note.reference || ''}`.trim(),
-    date: note.issueDate || new Date(),
-    lines: [
-      fxLine(sales.id, 'debit', amount, currency, rate),
-      fxLine(ar.id, 'credit', amount, currency, rate),
-    ],
-  });
+  const ar = await getControlAccount(db, 'AR');
+  const sales = await getControlAccount(db, 'SALES');
+  const vat = await getControlAccount(db, 'VAT_OUTPUT');
+  const inventory = await getControlAccount(db, 'INVENTORY');
+  const cogs = await getControlAccount(db, 'COGS');
+  let tax = 0;
+  let cost = 0;
+  const location = await db.location.findFirst({ where: { name: note.docOptions?.deliveryLocation || 'Main Warehouse' } });
+  for (const item of note.items || []) {
+    const quantity = Number(item.qty || 0);
+    const discount = Number(item.discount || 0);
+    const raw = quantity * Number(item.unitPrice || 0);
+    const net = note.docOptions?.columnDiscountType === 'Exact' ? raw - discount : raw * (1 - discount / 100);
+    const percent = Number(String(item.taxCode || '').match(/([0-9.]+)\s*%/)?.[1] || 0) / 100;
+    tax = round2(tax + (note.docOptions?.amountsAreTaxInclusive ? net - net / (1 + percent) : net * percent));
+    if (item.itemId && quantity > 0) {
+      if (!location) throw new Error('Credit note inventory location not found');
+      const stock = await db.item.findUnique({ where: { id: item.itemId } });
+      cost = round2(cost + quantity * Number(stock?.purchasePrice || 0));
+      await db.item.update({ where: { id: item.itemId }, data: { qtyOwned: { increment: quantity }, qtyOnHand: { increment: quantity } } });
+      await db.stockLedger.create({ data: { itemId: item.itemId, locationId: location.id, qtyChange: quantity, dimension: 'both', transactionType: 'Credit Note', sourceDocumentId: note.id } });
+    }
+  }
+  const lines = [fxLine(sales.id, 'debit', round2(amount - tax), currency, rate), fxLine(ar.id, 'credit', amount, currency, rate)];
+  if (tax > 0) lines.push(fxLine(vat.id, 'debit', tax, currency, rate));
+  if (cost > 0) lines.push(fxLine(inventory.id, 'debit', cost, BASE_CURRENCY, 1), fxLine(cogs.id, 'credit', cost, BASE_CURRENCY, 1));
+  await postJournal(db, { sourceDocumentId: note.id, transactionType: `Credit Note ${note.reference}`, date: note.issueDate, lines });
+  await refreshSalesInvoiceBalance(db, note.salesInvoiceId);
 }
 
 export async function postDebitNote(db: any, note: any) {
   const { currency, rate } = documentFx(note);
   const items = note.items || [];
   const lines: JournalLine[] = [];
+  const vatInput = await getControlAccount(db, 'VAT_INPUT');
   let total = 0;
   for (const item of items) {
-    const amt = lineAmount(item);
+    const gross = Number(item.qty || 0) * Number(item.unitPrice || 0);
+    const discount = Number(item.discount || 0);
+    const amt = round2(note.docOptions?.columnDiscountType === 'Exact' ? gross - discount : gross * (1 - discount / 100));
     if (amt <= 0) continue;
+    const taxRate = Number(String(item.taxCode || '').match(/([0-9.]+)\s*%/)?.[1] || 0) / 100;
+    const tax = round2(note.docOptions?.amountsAreTaxInclusive ? amt - amt / (1 + taxRate) : amt * taxRate);
+    const net = note.docOptions?.amountsAreTaxInclusive ? round2(amt - tax) : amt;
     const acc = await resolveAccount(db, item.account || 'Inventory');
-    lines.push(fxLine(acc.id, 'credit', amt, currency, rate));
-    total = round2(total + amt);
+    lines.push(fxLine(acc.id, 'credit', net, currency, rate));
+    if (tax > 0) lines.push(fxLine(vatInput.id, 'credit', tax, currency, rate));
+    total = round2(total + net + tax);
   }
   const amount = round2(Number(note.amount || total || 0));
   if (amount <= 0 && !lines.length) {
@@ -1352,6 +1451,8 @@ export async function postJournalEntryDoc(db: any, journal: any) {
 
   const mappedLines: JournalLine[] = lines.map((l: any) => ({
     accountId: l.accountId,
+    customerId: l.customerId || null,
+    supplierId: l.supplierId || null,
     debit: round2(Number(l.debit || 0)),
     credit: round2(Number(l.credit || 0)),
     foreignDebit: round2(Number(l.foreignDebit || 0)),
@@ -1486,7 +1587,7 @@ export async function unrealizedFxReport(db: any) {
   const rows: any[] = [];
   for (const account of accounts) {
     const code = (account.currency || BASE_CURRENCY).toUpperCase();
-    if (code === BASE_CURRENCY) continue;
+    if (code === BASE_CURRENCY || /accounts? receivable|trade receivable|accounts? payable|trade payable/i.test(account.name)) continue;
     let foreign = 0;
     let booked = 0;
     for (const e of account.ledgerEntries || []) {
@@ -1509,7 +1610,7 @@ export async function unrealizedFxReport(db: any) {
     });
     const exchangeRate = Number(rateRow?.rate) || 1;
     const convertedBalance = round2(foreign * exchangeRate);
-    const gainLoss = round2(convertedBalance - booked);
+    const gainLoss = round2((convertedBalance - booked) * (account.accountType === 'Liability' ? -1 : 1));
     rows.push({
       id: account.id,
       account: account.name,
@@ -1523,89 +1624,36 @@ export async function unrealizedFxReport(db: any) {
     });
   }
 
-  // Foreign Accounts Receivable (USD Invoices)
-  try {
-    const openInvoices = await db.invoice.findMany({
-      where: {
-        currency: { not: 'ZMW' },
-        status: { notIn: ['Draft', 'Paid'] }
-      },
-      include: { customer: true }
-    });
-
-    for (const inv of openInvoices) {
-      const code = (inv.currency || 'USD').toUpperCase();
-      const foreignTotal = Number(inv.grandTotal || inv.totalAmount || 0);
-      const originalRate = Number(inv.exchangeRate) || 1;
-      const bookedZmw = round2(foreignTotal * originalRate);
-
-      const rateRow = await db.exchangeRate.findFirst({
-        where: { currencyCode: code },
-        orderBy: { date: 'desc' },
+  const receivables = await db.invoice.findMany({
+    where: { currency: { not: BASE_CURRENCY }, status: { notIn: ['Draft', 'Cancelled', 'Void'] } },
+    include: { customer: true },
+  });
+  const payables = await db.invoices.findMany({
+    where: { currency: { not: BASE_CURRENCY }, status: { notIn: ['Draft', 'Cancelled', 'Void'] } },
+    include: { suppliers: true },
+  });
+  const paid = await listPaymentAllocations(db);
+  const credits = await purchaseDebitCredits(db);
+  const paidByInvoice = new Map(paid.map((p: any) => [p.invoiceId, Number(p.amount || 0)]));
+  for (const [docs, isPayable] of [[receivables, false], [payables, true]] as const) {
+    for (const doc of docs) {
+      const { currency, rate } = documentFx(doc);
+      if (currency === BASE_CURRENCY) continue;
+      const foreignBalance = Math.max(0, isPayable
+        ? Number(doc.grand_total || 0) - Number(paidByInvoice.get(doc.id) || 0) - (credits[doc.id] || 0)
+        : Number(doc.balanceDue ?? doc.grandTotal ?? 0));
+      if (foreignBalance <= 0.005) continue;
+      const latest = await db.exchangeRate.findFirst({ where: { currencyCode: currency }, orderBy: { date: 'desc' } });
+      const exchangeRate = Number(latest?.rate) || rate;
+      const closingBalance = round2(foreignBalance * rate);
+      const convertedBalance = round2(foreignBalance * exchangeRate);
+      const gain = round2((convertedBalance - closingBalance) * (isPayable ? -1 : 1));
+      rows.push({
+        id: doc.id, account: `${isPayable ? 'AP' : 'AR'}: ${doc.suppliers?.name || doc.customer?.name || ''} - ${doc.reference}`,
+        foreignBalance, currency, exchangeRate, convertedBalance, closingBalance,
+        gainLoss: Math.abs(gain), isGain: gain >= 0,
       });
-      const currentRate = Number(rateRow?.rate) || originalRate;
-      const convertedZmw = round2(foreignTotal * currentRate);
-      const gainLoss = round2(convertedZmw - bookedZmw);
-
-      if (Math.abs(gainLoss) > 0.005) {
-        rows.push({
-          id: inv.id,
-          account: `AR: ${inv.customer?.name || 'Customer'} - Inv #${inv.reference || inv.id.slice(0, 8)}`,
-          foreignBalance: foreignTotal,
-          currency: code,
-          exchangeRate: currentRate,
-          convertedBalance: convertedZmw,
-          closingBalance: bookedZmw,
-          gainLoss: Math.abs(gainLoss),
-          isGain: gainLoss >= 0,
-        });
-      }
     }
-  } catch (e) {
-    // optional foreign AR scan
   }
-
-  // Foreign Accounts Payable (USD Purchase Invoices)
-  try {
-    const openPurchases = await db.purchaseInvoice.findMany({
-      where: {
-        currency: { not: 'ZMW' },
-        status: { notIn: ['Draft', 'Paid'] }
-      },
-      include: { supplier: true }
-    });
-
-    for (const pinv of openPurchases) {
-      const code = (pinv.currency || 'USD').toUpperCase();
-      const foreignTotal = Number(pinv.grand_total || pinv.totalAmount || 0);
-      const originalRate = Number(pinv.exchangeRate) || 1;
-      const bookedZmw = round2(foreignTotal * originalRate);
-
-      const rateRow = await db.exchangeRate.findFirst({
-        where: { currencyCode: code },
-        orderBy: { date: 'desc' },
-      });
-      const currentRate = Number(rateRow?.rate) || originalRate;
-      const convertedZmw = round2(foreignTotal * currentRate);
-      const gainLoss = round2(bookedZmw - convertedZmw);
-
-      if (Math.abs(gainLoss) > 0.005) {
-        rows.push({
-          id: pinv.id,
-          account: `AP: ${pinv.supplier?.name || 'Supplier'} - P-Inv #${pinv.reference || pinv.id.slice(0, 8)}`,
-          foreignBalance: foreignTotal,
-          currency: code,
-          exchangeRate: currentRate,
-          convertedBalance: convertedZmw,
-          closingBalance: bookedZmw,
-          gainLoss: Math.abs(gainLoss),
-          isGain: gainLoss >= 0,
-        });
-      }
-    }
-  } catch (e) {
-    // optional foreign AP scan
-  }
-
   return rows;
 }

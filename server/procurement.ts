@@ -1,6 +1,7 @@
 import express from 'express';
 import { prisma } from './index';
 import * as exceljs from 'exceljs';
+import { getControlAccount, postJournal, reverseJournal, round2 } from './ledger';
 
 const router = express.Router();
 
@@ -702,9 +703,10 @@ router.post('/save-landed-costs', async (req, res) => {
     if (!purchaseInvoiceId) {
       return res.status(400).json({ error: 'Landed cost must be linked to a purchase invoice' });
     }
-    const invoice = await prisma.invoices.findUnique({ where: { id: purchaseInvoiceId } });
+    const result = await prisma.$transaction(async (tx) => {
+    const invoice = await tx.invoices.findUnique({ where: { id: purchaseInvoiceId } });
     if (!invoice) {
-      return res.status(400).json({ error: 'Purchase invoice not found' });
+      throw new Error('Purchase invoice not found');
     }
 
     const incoming = Array.isArray(items) ? items : [];
@@ -721,16 +723,34 @@ router.post('/save-landed-costs', async (req, res) => {
     }];
 
     const exchangeRate = Number(expenses?.exchangeRate) || 1;
-    const costingMeta = { expenses: expenses || {}, chargeCurrencies: chargeCurrencies || {}, logistics: logistics || {} };
+    const previous = await tx.procurementCosting.findMany({ where: { purchaseInvoiceId } });
+    if (previous.some(row => row.itemId && (row.costingMeta as any)?.postingVersion !== 1)) {
+      throw new Error('Legacy landed costs require inventory and GL reconciliation before they can be replaced');
+    }
+    const oldExtra = new Map<string, number>();
+    for (const row of previous) {
+      if ((row.costingMeta as any)?.postingVersion === 1 && row.itemId) {
+        oldExtra.set(row.itemId, (oldExtra.get(row.itemId) || 0) + Number(row.landedCost) - Number(row.purchaseCost));
+      }
+      await reverseJournal(tx, row.id);
+    }
+    const costingMeta = { expenses: expenses || {}, chargeCurrencies: chargeCurrencies || {}, logistics: logistics || {}, postingVersion: 1 };
+    const extraByItem = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.itemId || Number(row.receivedQty) <= 0) throw new Error('Each landed cost line requires an item and a positive received quantity');
+      const extra = round2(Number(row.landedCost) - Number(row.purchaseCost));
+      if (!Number.isFinite(extra) || extra < 0) throw new Error('Landed cost cannot be less than the purchase cost');
+      extraByItem.set(row.itemId, (extraByItem.get(row.itemId) || 0) + extra);
+    }
 
     if (shipmentId && expenses) {
-      const currentShipment = await prisma.shipment.findUnique({ where: { id: shipmentId } });
+      const currentShipment = await tx.shipment.findUnique({ where: { id: shipmentId } });
       let newStatus = currentShipment?.status || 'Received';
       if (!newStatus.includes('(Costed)')) {
         newStatus = `${newStatus} (Costed)`;
       }
 
-      await prisma.shipment.update({
+      await tx.shipment.update({
         where: { id: shipmentId },
         data: {
           status: newStatus,
@@ -751,24 +771,24 @@ router.post('/save-landed-costs', async (req, res) => {
     }
 
     if (purchaseInvoiceId) {
-      await prisma.procurementCosting.deleteMany({ where: { purchaseInvoiceId } as any });
+      await tx.procurementCosting.deleteMany({ where: { purchaseInvoiceId } as any });
     } else if (shipmentId) {
-      await prisma.procurementCosting.deleteMany({ where: { shipmentId } as any }).catch(async () => {
+      await tx.procurementCosting.deleteMany({ where: { shipmentId } as any }).catch(async () => {
         const itemIds = items.map((i: any) => i.itemId).filter(Boolean);
         if (itemIds.length > 0) {
-          await prisma.procurementCosting.deleteMany({ where: { itemId: { in: itemIds } } });
+          await tx.procurementCosting.deleteMany({ where: { itemId: { in: itemIds } } });
         }
       });
     } else {
       const itemIds = items.map((i: any) => i.itemId).filter(Boolean);
       if (itemIds.length > 0) {
-        await prisma.procurementCosting.deleteMany({
+        await tx.procurementCosting.deleteMany({
           where: { itemId: { in: itemIds } }
         });
       }
     }
 
-    const created = await prisma.procurementCosting.createMany({
+    const created = await tx.procurementCosting.createMany({
       data: rows.map((item: any) => ({
         itemId: item.itemId || null,
         poLineId: item.poLineId || null,
@@ -786,45 +806,34 @@ router.post('/save-landed-costs', async (req, res) => {
       }))
     });
 
-    // Landed unit cost is already in ZMW. Do not apply the rate a second time.
-    for (const item of rows) {
-      if (item.itemId && item.costPerUnit) {
-        const dbItem = await prisma.item.findUnique({ where: { id: item.itemId } });
-        let margin = (dbItem as any)?.marginPercentage ? Number((dbItem as any).marginPercentage) : 0;
-        
-        if (margin === 0 && dbItem?.category) {
-          const category = await prisma.itemCategory.findUnique({ where: { name: dbItem.category } });
-          if ((category as any)?.marginPercentage) {
-            margin = Number((category as any).marginPercentage);
-          }
-        }
-        
-        const localCost = Number(item.costPerUnit);
-        const sellingPrice = localCost * (1 + margin / 100);
-
-        await prisma.item.update({
-          where: { id: item.itemId },
-          data: { 
-            purchasePrice: localCost,
-            sellingPrice: sellingPrice
-          }
-        });
-
-        await prisma.inventoryUnitCost.create({
-          data: {
-            itemId: item.itemId,
-            itemName: dbItem?.itemName || 'Unknown Item',
-            unitCost: localCost,
-            marginPercent: margin,
-            minSellingPrice: sellingPrice,
-            category: dbItem?.category,
-            division: 'WAREHOUSE'
-          }
-        });
-      }
+    const inventory = await getControlAccount(tx, 'INVENTORY');
+    let clearing = await tx.chartOfAccount.findFirst({ where: { name: 'Landed cost clearing' } });
+    if (!clearing) clearing = await tx.chartOfAccount.create({ data: {
+      code: '2190', name: 'Landed cost clearing', accountType: 'Liability', currency: 'ZMW'
+    } });
+    for (const itemId of new Set([...oldExtra.keys(), ...extraByItem.keys()])) {
+      const item = await tx.item.findUnique({ where: { id: itemId } });
+      if (!item) throw new Error('Landed cost item not found');
+      const delta = (extraByItem.get(itemId) || 0) - (oldExtra.get(itemId) || 0);
+      const owned = Number(item.qtyOwned || 0);
+      if (owned <= 0 && Math.abs(delta) > 0.005) throw new Error('Cannot capitalize landed costs without owned stock');
+      const average = owned > 0 ? (owned * Number(item.purchasePrice || 0) + delta) / owned : Number(item.purchasePrice || 0);
+      if (average < 0) throw new Error('Landed cost correction would make inventory value negative');
+      await tx.item.update({ where: { id: itemId }, data: { purchasePrice: average } });
+      await tx.inventoryUnitCost.create({ data: {
+        itemId, itemName: item.itemName, unitCost: average,
+        minSellingPrice: Number(item.sellingPrice || 0), category: item.category, division: 'WAREHOUSE'
+      } });
     }
-
-    res.json({ success: true, count: created.count, purchaseInvoiceId: purchaseInvoiceId || null });
+    const stored = await tx.procurementCosting.findMany({ where: { purchaseInvoiceId } });
+    const extraTotal = round2([...extraByItem.values()].reduce((sum, v) => sum + v, 0));
+    if (extraTotal > 0 && stored[0]) await postJournal(tx, {
+      sourceDocumentId: stored[0].id, transactionType: `Landed Cost ${invoice.reference}`, date: new Date(),
+      lines: [{ accountId: inventory.id, debit: extraTotal }, { accountId: clearing.id, credit: extraTotal }]
+    });
+    return { success: true, count: created.count, purchaseInvoiceId };
+    });
+    res.json(result);
   } catch (err: any) {
     console.error('[SAVE LANDED COSTS ERROR]:', err);
     res.status(500).json({ error: err.message });

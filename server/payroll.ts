@@ -1,5 +1,6 @@
 import { Express } from 'express';
 import { getControlAccount, postPayslip, reverseJournal, round2 } from './ledger';
+import { generateNextReference } from './documentReferences';
 
 let payrollReady = false;
 
@@ -315,6 +316,9 @@ export function registerPayrollRoutes(app: Express, prisma: any) {
     const lines = cleanLines(body.lines);
     if (!lines.some((l) => l.lineType === 'earning')) throw new Error('Add at least one earnings line');
     const data = headerData(body, { grossPay: 0, deduction: 0, netPay: 0, contribution: 0 });
+    if (!data.reference) data.reference = id
+      ? (await db.payslip.findUnique({ where: { id } }))?.reference
+      : await generateNextReference('payslip', db);
     return id
       ? db.payslip.update({
           where: { id },
@@ -328,12 +332,14 @@ export function registerPayrollRoutes(app: Express, prisma: any) {
   }
 
   async function saveAndPost(id: string | null, body: any) {
-    const slip = await prisma.$transaction((tx: any) => persistPayslip(tx, id, body));
-    const totals = await postPayslip(prisma, slip);
-    return prisma.payslip.update({
+    return prisma.$transaction(async (tx: any) => {
+    const slip = await persistPayslip(tx, id, body);
+    const totals = await postPayslip(tx, slip);
+    return tx.payslip.update({
       where: { id: slip.id },
       data: totals,
       include: includeSlip,
+    });
     });
   }
 

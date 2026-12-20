@@ -6,8 +6,11 @@
   "scripts": {
     "dev": "ts-node index.ts",
     "build": "tsc",
+    "test:posting": "npm run build && node --test tests/posting-regressions.cjs tests/posting-audit.cjs",
     "start": "node dist/index.js",
-    "clear-transactions": "ts-node clear-transactions.ts"
+    "clear-transactions": "ts-node clear-transactions.ts",
+    "typecheck": "tsc --noEmit",
+    "audit:posting": "node scripts/audit-posting.cjs"
   },
   "keywords": [],
   "author": "",

@@ -10,6 +10,7 @@ const prisma = new PrismaClient({ adapter });
 async function main() {
   const stockByLocation = await prisma.stockLedger.groupBy({
     by: ['itemId', 'locationId'],
+    where: { dimension: { not: 'owned' } },
     _sum: { qtyChange: true },
   });
 
@@ -34,7 +35,7 @@ async function main() {
   const items = await prisma.item.findMany();
   for (const item of items) {
     const ledgers = await prisma.stockLedger.aggregate({
-      where: { itemId: item.id },
+      where: { itemId: item.id, dimension: { not: 'owned' } },
       _sum: { qtyChange: true }
     });
     const realQty = Number(ledgers._sum.qtyChange || 0);
